@@ -1,8 +1,20 @@
 # ghang-antigravity-local-ui
 
-面向 [chuanban-antigravity-theme-patch](https://github.com/Anarcadia/chuanban-antigravity-theme-patch) 的**纯本地 `user/` 层进阶 UI 增强套件**（Local-First UI Enhancements for Antigravity）。
+面向 [chuanban-antigravity-theme-patch](https://github.com/Anarcadia/chuanban-antigravity-theme-patch) 的**模块化 `user/` 层进阶 UI 增强套件**（Local-First UI Enhancements for Antigravity）。
 
-> 完全运行在主题补丁的 `user/custom.js` + `user/custom.css` 用户定制层，**零修改 `core/` 内核，不碰客户端 `.asar` 或二进制签名**。上游升级 `core/` 时自动保留，零冲突同步。
+> **说明**：基础左下角配额卡片与顶栏独立池胶囊（**纯手动点击刷新安全版**）已正式合入上游 `chuanban-antigravity-theme-patch >= v6.3.2`。升级到主仓 `v6.3.2+` 即可直接开箱使用内置配额卡片；本仓库现作为主仓的**模块化增量扩展与强化分支**继续维护。
+>
+> 全部模块均运行在主题补丁的 `user/custom.js` + `user/custom.css` 用户定制层，**零修改 `core/` 内核，不碰客户端 `.asar` 或二进制签名**，上游升级 `core/` 时自动保留、零冲突同步。
+
+---
+
+## 与主仓内置能力的定位分工
+
+| 能力 / 模块 | 所属位置 | 默认状态 | 说明 |
+|---|---|---|---|
+| **基础配额卡片 + 顶栏胶囊（手动点击刷新版）** | 上游主仓 `>= v6.3.2` 内置 | 随主仓默认开启 | 零后台自动轮询、15s 冷却保护，含 `v6.3.2` 视觉细化（静息褪灰 + 悬浮棱镜扫绿） |
+| **`remote-metrics`（Remote SSH 会话指标回退）** | 本仓库（默认模块） | **`install` 默认安装** | 主仓暂未覆盖的场景；仅在 Remote SSH 窗口 `dbFound: false` 时激活，零冲突纯增量叠加 |
+| **`quota-bar-pro`（自动轮询强化版配额卡片）** | 本仓库（可选模块） | **Opt-in 按需安装** | 保留 60s 定时轮询 / 切窗 / 对话结束自动刷新；启用时通过 `window.__ag_teardown_quota_bar_fn()` 接管主仓内置卡片（**会覆盖主仓卡片视觉细化，自动轮询风控风险需自担**） |
 
 ---
 
@@ -24,9 +36,17 @@
 
 ---
 
-## 已内置模块
+## 模块详情
 
-### 1. 常驻模型配额监控（`quota-bar`）
+### 1. 远程 SSH 会话指标胶囊与轮次浮窗回退（`remote-metrics`，默认安装）
+
+- **零本地侵入的纯回退机制**：针对 Remote SSH 等远端主机窗口（会话 `.db` 位于远端主机而非本机），仅在 `chuanban` 守护进程返回 `dbFound: false` 时自动激活；本地窗口完全不扫描 React Fiber、不启动轮询，零额外开销。
+- **复用原版胶囊与轮次浮窗 UI**：通过只读调用页内 `authService._lsClient` 的 `getCascadeTrajectoryGeneratorMetadata` 与 `getCascadeTrajectorySteps`（增量拉取并处理 Protobuf `BigInt` 字段），按与原版一致的口吻与格式输出至 `window.__ag_render_metrics`，自动兼容 `compact` / `full` 模式与中英文切换。
+- **防闪烁与生命周期隔离**：缓存已拉取的远端指标以防止守护进程周期性重同步清空胶囊；`0 MutationObserver`，完整接入 `ctx.onCleanup` 热重载清理。
+
+### 2. 自动轮询强化版配额监控（`quota-bar-pro`，可选安装）
+
+> 若你已经在使用主仓 `>= v6.3.2` 且满意「点击主动刷新」，**无需安装本模块**。仅当你需要后台自动轮询、切窗/对话结束自动刷新时显式选用（启用时将自动调用主仓预留的 `window.__ag_teardown_quota_bar_fn()` 接管左下角卡片与顶栏胶囊）。
 
 - **左下角全局池常驻卡片**（系统设置上方）
   - 实时展示 **Gemini 全局池** 的 `周限额` 与 `5h限额` 剩余百分比与三级预警色（`>25%` 正常、`11%–25%` 橙色预警、`<=10%` 红色告警）。
@@ -39,55 +59,59 @@
   - **配额点击**：`详情卡` / `刷新` / `设置`（后两者支持悬停预览详情）
   - **同时展示 5h 倒计时**：开关（Cookie + `localStorage` 双写，跨重启换端口持久化与多窗口实时同步）
 
-### 2. 远程 SSH 会话指标胶囊与轮次浮窗回退（`remote-metrics`）
-
-- **零本地侵入的纯回退机制**：针对 Remote SSH 等远端主机窗口（会话 `.db` 位于远端主机而非本机），仅在 `chuanban` 守护进程返回 `dbFound: false` 时自动激活；本地窗口完全不扫描 React Fiber、不启动轮询，零额外开销。
-- **复用原版胶囊与轮次浮窗 UI**：通过只读调用页内 `authService._lsClient` 的 `getCascadeTrajectoryGeneratorMetadata` 与 `getCascadeTrajectorySteps`（增量拉取并处理 Protobuf `BigInt` 字段），按与原版一致的口吻与格式输出至 `window.__ag_render_metrics`，自动兼容 `compact` / `full` 模式与中英文切换。
-- **防闪烁与生命周期隔离**：缓存已拉取的远端指标以防止守护进程周期性重同步清空胶囊；`0 MutationObserver`，完整接入 `ctx.onCleanup` 热重载清理。
-
 ---
 
 ## 环境要求
 
 - macOS / Windows / Linux 下的 Antigravity 客户端
-- 已安装 [chuanban-antigravity-theme-patch](https://github.com/Anarcadia/chuanban-antigravity-theme-patch)（推荐 `>= 6.0.0`）
+- 已安装 [chuanban-antigravity-theme-patch](https://github.com/Anarcadia/chuanban-antigravity-theme-patch)（推荐 `>= 6.3.2`；若为 `6.0.0–6.3.1` 老版本仍可使用 `--with-quota-pro` 安装完整配额卡片）
 
 ---
 
 ## 安装与卸载
 
-### 方式一：一键脚本安装（推荐，保留已有 `custom.js` / `custom.css` 内容）
+### 方式一：一键脚本按需安装（推荐，保留已有 `custom.js` / `custom.css` 内容）
 
 ```bash
+# 默认安装：仅安装无冲突增量模块（remote-metrics），不覆盖主仓内置配额卡
 node install.mjs install
+
+# 同时启用自动轮询强化版配额卡（接管主仓内置卡片）
+node install.mjs install --with-quota-pro
+# 或指定全量 / 自定义模块列表：
+node install.mjs install --all
+node install.mjs install --modules remote-metrics,quota-bar-pro
 ```
 
-脚本会在 `~/.gemini/antigravity/theme-patch/user/custom.js` 与 `custom.css` 中使用标记块安全写入（幂等更新，不会覆盖你原有的自定义代码）；守护进程将在 ~2.5 秒内自动热重载生效。
+脚本会在 `~/.gemini/antigravity/theme-patch/user/custom.js`（以及按需在 `custom.css`）中按模块独立标记块安全写入（幂等更新，不会覆盖你原有的自定义代码）；守护进程将在 ~2.5 秒内自动热重载生效。
 
-如补丁安装在其他目录，可指定 `--target-dir`：
+- **老版本平滑迁移**：如果你之前安装过早期单块版本（`__AG_PLUGIN_QUOTA_BAR_START__`），重新执行 `node install.mjs install` 会自动清理旧标记块并迁移到模块化结构，保留你的个人自定义代码。
+- 如补丁安装在其他目录，可指定 `--target-dir`：
 
 ```bash
 node install.mjs install --target-dir /path/to/theme-patch/user
 ```
 
-查看安装状态或卸载：
+查看可用模块、安装状态或按模块卸载：
 
 ```bash
+node install.mjs list
 node install.mjs status
-node install.mjs uninstall
+node install.mjs uninstall --modules quota-bar-pro   # 仅卸载强化版，退回主仓内置卡片
+node install.mjs uninstall                           # 完整卸载全部模块（含旧版标记块）
 ```
 
 ### 方式二：手动安装
 
-1. 将 [quota-bar.css](./quota-bar.css) 的内容追加到 `~/.gemini/antigravity/theme-patch/user/custom.css`；
-2. 将 [quota-bar.js](./quota-bar.js) 与 [remote-metrics.js](./remote-metrics.js) 的内容追加到 `~/.gemini/antigravity/theme-patch/user/custom.js`；
+1. 如只需 **Remote SSH 会话指标回退**：将 [remote-metrics.js](./remote-metrics.js) 追加到 `~/.gemini/antigravity/theme-patch/user/custom.js`；
+2. 如还需 **自动轮询强化版配额卡片**：额外将 [quota-bar.css](./quota-bar.css) 追加到 `user/custom.css`，并将 [quota-bar.js](./quota-bar.js) 追加到 `user/custom.js`；
 3. 确保 `~/.gemini/antigravity/theme-patch/user/config.json` 中 `enabled`、`modules.customCss`、`modules.customJs` 均为 `true`（默认即为 `true`）。
 
 ---
 
-## 扩展钩子（可选）
+## 扩展钩子（可选，`quota-bar-pro`）
 
-套件暴露可选的 `window.__agQuotaBarHooks` 对象，供本地私有模块在不修改公共源码的情况下扩展详情浮窗：
+`quota-bar-pro` 暴露可选的 `window.__agQuotaBarHooks` 对象，供本地私有模块在不修改公共源码的情况下扩展详情浮窗：
 
 - `onQuotaUpdated({ account, rawAccountStatus, groups, rawGroups, nowSec })`
 - `decorateBucketRow(rowEl, { style, group, bucket, resetEl, metaEl, account, rawAccountStatus, isZh })`

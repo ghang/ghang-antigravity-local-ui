@@ -6,8 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import {
-  PLUGIN_MARKER_END,
-  PLUGIN_MARKER_START,
+  MODULE_SPECS,
   getPluginStatus,
   installPlugin,
   uninstallPlugin,
@@ -444,26 +443,38 @@ test('install.mjs idempotently installs, preserves existing user code, reports s
     writeFileSync(jsPath, userJs, 'utf8');
     writeFileSync(cssPath, userCss, 'utf8');
 
-    const res1 = installPlugin({ targetDir: dir });
+    const res1 = installPlugin({ targetDir: dir, modules: ['remote-metrics', 'quota-bar-pro'] });
     assert.equal(res1.ok, true);
     assert.equal(res1.jsChanged, true);
     assert.equal(res1.cssChanged, true);
+    assert.deepEqual(res1.modules, ['remote-metrics', 'quota-bar-pro']);
 
     const installedJs = readFileSync(jsPath, 'utf8');
     const installedCss = readFileSync(cssPath, 'utf8');
     assert.ok(installedJs.includes('console.log("keep me");'));
-    assert.ok(installedJs.includes(PLUGIN_MARKER_START) && installedJs.includes(PLUGIN_MARKER_END));
+    assert.ok(
+      installedJs.includes(MODULE_SPECS['remote-metrics'].markerStart) &&
+        installedJs.includes(MODULE_SPECS['remote-metrics'].markerEnd),
+    );
+    assert.ok(
+      installedJs.includes(MODULE_SPECS['quota-bar-pro'].markerStart) &&
+        installedJs.includes(MODULE_SPECS['quota-bar-pro'].markerEnd),
+    );
     assert.ok(installedCss.includes('--my-var: 1px;'));
-    assert.ok(installedCss.includes(PLUGIN_MARKER_START) && installedCss.includes(PLUGIN_MARKER_END));
+    assert.ok(
+      installedCss.includes(MODULE_SPECS['quota-bar-pro'].markerStart) &&
+        installedCss.includes(MODULE_SPECS['quota-bar-pro'].markerEnd),
+    );
 
     // Re-install is idempotent
-    const res2 = installPlugin({ targetDir: dir });
+    const res2 = installPlugin({ targetDir: dir, modules: ['remote-metrics', 'quota-bar-pro'] });
     assert.equal(res2.jsChanged, false);
     assert.equal(res2.cssChanged, false);
 
     const st = getPluginStatus({ targetDir: dir });
     assert.equal(st.jsInstalled, true);
     assert.equal(st.cssInstalled, true);
+    assert.deepEqual(st.installedModules, ['remote-metrics', 'quota-bar-pro']);
 
     const uRes = uninstallPlugin({ targetDir: dir });
     assert.equal(uRes.jsRemoved, true);

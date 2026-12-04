@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * ghang-antigravity-local-ui — Idempotent installer/uninstaller for user/custom.{js,css}
+ * ghang-antigravity-local-ui — Idempotent modular installer/uninstaller for user/custom.{js,css}
  *
  * Usage:
- *   node install.mjs install [--target-dir <userDir>] [--json]
- *   node install.mjs uninstall [--target-dir <userDir>] [--json]
+ *   node install.mjs install [--with-quota-pro] [--all] [--modules <a,b>] [--target-dir <userDir>] [--json]
+ *   node install.mjs uninstall [--modules <a,b>] [--target-dir <userDir>] [--json]
  *   node install.mjs status [--target-dir <userDir>] [--json]
+ *   node install.mjs list [--json]
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -15,6 +16,43 @@ import { fileURLToPath } from 'node:url';
 
 export const PLUGIN_MARKER_START = '/* __AG_PLUGIN_QUOTA_BAR_START__ */';
 export const PLUGIN_MARKER_END = '/* __AG_PLUGIN_QUOTA_BAR_END__ */';
+export const LEGACY_MARKER_START = PLUGIN_MARKER_START;
+export const LEGACY_MARKER_END = PLUGIN_MARKER_END;
+
+export const MODULE_SPECS = {
+  'remote-metrics': {
+    id: 'remote-metrics',
+    default: true,
+    aliases: [],
+    jsFile: 'remote-metrics.js',
+    cssFile: null,
+    markerStart: '/* __AG_PLUGIN_REMOTE_METRICS_START__ */',
+    markerEnd: '/* __AG_PLUGIN_REMOTE_METRICS_END__ */',
+    summary: 'Remote SSH session metrics capsule & turn popover fallback (zero-conflict additive)',
+  },
+  'quota-bar-pro': {
+    id: 'quota-bar-pro',
+    default: false,
+    aliases: ['quota-bar'],
+    jsFile: 'quota-bar.js',
+    cssFile: 'quota-bar.css',
+    markerStart: '/* __AG_PLUGIN_QUOTA_BAR_PRO_START__ */',
+    markerEnd: '/* __AG_PLUGIN_QUOTA_BAR_PRO_END__ */',
+    summary:
+      'Auto-polling quota card & titlebar pill takeover (opt-in; replaces built-in manual card in v6.3.2+)',
+  },
+};
+
+export const ALL_MODULES = Object.keys(MODULE_SPECS);
+export const DEFAULT_MODULES = ALL_MODULES.filter((id) => MODULE_SPECS[id].default);
+
+const ALIAS_MAP = new Map();
+for (const spec of Object.values(MODULE_SPECS)) {
+  ALIAS_MAP.set(spec.id, spec.id);
+  for (const alias of spec.aliases || []) {
+    ALIAS_MAP.set(alias, spec.id);
+  }
+}
 
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_TARGET_DIR = join(homedir(), '.gemini', 'antigravity', 'theme-patch', 'user');
@@ -27,6 +65,40 @@ function writeAtomic(targetPath, content) {
   const tmpPath = join(dir, `.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   writeFileSync(tmpPath, content, 'utf8');
   renameSync(tmpPath, targetPath);
+}
+
+export function normalizeModules(input) {
+  if (input === undefined || input === null) {
+    return [...DEFAULT_MODULES];
+  }
+  if (typeof input === 'string' && input.trim().toLowerCase() === 'all') {
+    return [...ALL_MODULES];
+  }
+
+  const rawItems = Array.isArray(input)
+    ? input.flatMap((v) => String(v ?? '').split(','))
+    : String(input).split(',');
+
+  const tokens = rawItems.map((s) => s.trim()).filter(Boolean);
+  if (tokens.length === 0) {
+    throw new Error(`No modules specified. Available modules: ${ALL_MODULES.join(', ')}`);
+  }
+
+  const chosen = new Set();
+  for (const tok of tokens) {
+    const key = tok.toLowerCase();
+    if (key === 'all') {
+      for (const id of ALL_MODULES) chosen.add(id);
+      continue;
+    }
+    const resolved = ALIAS_MAP.get(key);
+    if (!resolved) {
+      throw new Error(`Unknown module "${tok}". Available modules: ${ALL_MODULES.join(', ')}`);
+    }
+    chosen.add(resolved);
+  }
+
+  return ALL_MODULES.filter((id) => chosen.has(id));
 }
 
 export function hasPluginBlock(text, startMarker = PLUGIN_MARKER_START, endMarker = PLUGIN_MARKER_END) {
@@ -111,50 +183,113 @@ export function getPluginStatus({ targetDir = DEFAULT_TARGET_DIR } = {}) {
   const jsText = existsSync(jsPath) ? readFileSync(jsPath, 'utf8') : '';
   const cssText = existsSync(cssPath) ? readFileSync(cssPath, 'utf8') : '';
   const cfgFlags = readConfigFlags(targetDir);
+
+  const modulesStatus = {};
+  const installedModules = [];
+  for (const id of ALL_MODULES) {
+    const spec = MODULE_SPECS[id];
+    const modJs = hasPluginBlock(jsText, spec.markerStart, spec.markerEnd);
+    const modCss = spec.cssFile ? hasPluginBlock(cssText, spec.markerStart, spec.markerEnd) : false;
+    const installed = spec.cssFile ? modJs && modCss : modJs;
+    modulesStatus[id] = {
+      jsInstalled: modJs,
+      cssInstalled: modCss,
+      installed,
+    };
+    if (installed) {
+      installedModules.push(id);
+    }
+  }
+
+  const legacyBlockInstalled = {
+    js: hasPluginBlock(jsText, LEGACY_MARKER_START, LEGACY_MARKER_END),
+    css: hasPluginBlock(cssText, LEGACY_MARKER_START, LEGACY_MARKER_END),
+  };
+
+  const jsInstalled =
+    legacyBlockInstalled.js || Object.values(modulesStatus).some((m) => m.jsInstalled);
+  const cssInstalled =
+    legacyBlockInstalled.css || Object.values(modulesStatus).some((m) => m.cssInstalled);
+
   return {
     targetDir,
     jsPath,
     cssPath,
-    jsInstalled: hasPluginBlock(jsText),
-    cssInstalled: hasPluginBlock(cssText),
+    jsInstalled,
+    cssInstalled,
+    installedModules,
+    modules: modulesStatus,
+    legacyBlockInstalled,
     ...cfgFlags,
   };
 }
 
-export function installPlugin({ targetDir = DEFAULT_TARGET_DIR, pluginDir = PLUGIN_DIR } = {}) {
-  const srcJsPath = join(pluginDir, 'quota-bar.js');
-  const srcRemoteJsPath = join(pluginDir, 'remote-metrics.js');
-  const srcCssPath = join(pluginDir, 'quota-bar.css');
-  if (!existsSync(srcJsPath) || !existsSync(srcCssPath)) {
-    throw new Error(`Plugin source files missing in ${pluginDir}`);
-  }
-  const srcQuotaJs = readFileSync(srcJsPath, 'utf8').trim();
-  const srcRemoteJs = existsSync(srcRemoteJsPath) ? readFileSync(srcRemoteJsPath, 'utf8').trim() : '';
-  const srcJs = srcRemoteJs ? `${srcQuotaJs}\n\n${srcRemoteJs}` : srcQuotaJs;
-  const srcCss = readFileSync(srcCssPath, 'utf8');
+export function installPlugin({ targetDir = DEFAULT_TARGET_DIR, pluginDir = PLUGIN_DIR, modules } = {}) {
+  const selected = normalizeModules(modules);
+  const selectedSet = new Set(selected);
 
   const dstJsPath = join(targetDir, 'custom.js');
   const dstCssPath = join(targetDir, 'custom.css');
   const prevJs = existsSync(dstJsPath) ? readFileSync(dstJsPath, 'utf8') : '';
   const prevCss = existsSync(dstCssPath) ? readFileSync(dstCssPath, 'utf8') : '';
 
-  const nextJs = upsertPluginBlock(prevJs, srcJs);
-  const nextCss = upsertPluginBlock(prevCss, srcCss);
+  const legacyJsRes = removePluginBlock(prevJs, LEGACY_MARKER_START, LEGACY_MARKER_END);
+  const legacyCssRes = removePluginBlock(prevCss, LEGACY_MARKER_START, LEGACY_MARKER_END);
+  let nextJs = legacyJsRes.text;
+  let nextCss = legacyCssRes.text;
+  const legacyMigrated = legacyJsRes.removed || legacyCssRes.removed;
 
-  writeAtomic(dstJsPath, nextJs);
-  writeAtomic(dstCssPath, nextCss);
+  for (const id of ALL_MODULES) {
+    const spec = MODULE_SPECS[id];
+    if (selectedSet.has(id)) {
+      const srcJsPath = join(pluginDir, spec.jsFile);
+      if (!existsSync(srcJsPath)) {
+        throw new Error(`Plugin source file missing: ${srcJsPath}`);
+      }
+      const srcJs = readFileSync(srcJsPath, 'utf8');
+      nextJs = upsertPluginBlock(nextJs, srcJs, spec.markerStart, spec.markerEnd);
+
+      if (spec.cssFile) {
+        const srcCssPath = join(pluginDir, spec.cssFile);
+        if (!existsSync(srcCssPath)) {
+          throw new Error(`Plugin source file missing: ${srcCssPath}`);
+        }
+        const srcCss = readFileSync(srcCssPath, 'utf8');
+        nextCss = upsertPluginBlock(nextCss, srcCss, spec.markerStart, spec.markerEnd);
+      }
+    } else {
+      nextJs = removePluginBlock(nextJs, spec.markerStart, spec.markerEnd).text;
+      if (spec.cssFile) {
+        nextCss = removePluginBlock(nextCss, spec.markerStart, spec.markerEnd).text;
+      }
+    }
+  }
+
+  const jsChanged = nextJs !== prevJs;
+  const cssChanged = nextCss !== prevCss;
+  if (jsChanged || (!existsSync(dstJsPath) && nextJs.length > 0)) {
+    writeAtomic(dstJsPath, nextJs);
+  }
+  if (cssChanged) {
+    writeAtomic(dstCssPath, nextCss);
+  }
 
   return {
     ok: true,
     action: 'install',
     targetDir,
-    jsChanged: nextJs !== prevJs,
-    cssChanged: nextCss !== prevCss,
+    modules: selected,
+    jsChanged,
+    cssChanged,
+    legacyMigrated,
     ...readConfigFlags(targetDir),
   };
 }
 
-export function uninstallPlugin({ targetDir = DEFAULT_TARGET_DIR } = {}) {
+export function uninstallPlugin({ targetDir = DEFAULT_TARGET_DIR, modules } = {}) {
+  const removeAll = modules === undefined || modules === null || (typeof modules === 'string' && modules.trim().toLowerCase() === 'all');
+  const targets = removeAll ? [...ALL_MODULES] : normalizeModules(modules);
+
   const dstJsPath = join(targetDir, 'custom.js');
   const dstCssPath = join(targetDir, 'custom.css');
 
@@ -163,18 +298,40 @@ export function uninstallPlugin({ targetDir = DEFAULT_TARGET_DIR } = {}) {
 
   if (existsSync(dstJsPath)) {
     const prevJs = readFileSync(dstJsPath, 'utf8');
-    const resJs = removePluginBlock(prevJs);
-    if (resJs.removed) {
-      writeAtomic(dstJsPath, resJs.text);
-      jsRemoved = true;
+    let curJs = prevJs;
+    if (removeAll) {
+      const leg = removePluginBlock(curJs, LEGACY_MARKER_START, LEGACY_MARKER_END);
+      curJs = leg.text;
+      if (leg.removed) jsRemoved = true;
+    }
+    for (const id of targets) {
+      const spec = MODULE_SPECS[id];
+      const res = removePluginBlock(curJs, spec.markerStart, spec.markerEnd);
+      curJs = res.text;
+      if (res.removed) jsRemoved = true;
+    }
+    if (jsRemoved && curJs !== prevJs) {
+      writeAtomic(dstJsPath, curJs);
     }
   }
+
   if (existsSync(dstCssPath)) {
     const prevCss = readFileSync(dstCssPath, 'utf8');
-    const resCss = removePluginBlock(prevCss);
-    if (resCss.removed) {
-      writeAtomic(dstCssPath, resCss.text);
-      cssRemoved = true;
+    let curCss = prevCss;
+    if (removeAll) {
+      const leg = removePluginBlock(curCss, LEGACY_MARKER_START, LEGACY_MARKER_END);
+      curCss = leg.text;
+      if (leg.removed) cssRemoved = true;
+    }
+    for (const id of targets) {
+      const spec = MODULE_SPECS[id];
+      if (!spec.cssFile) continue;
+      const res = removePluginBlock(curCss, spec.markerStart, spec.markerEnd);
+      curCss = res.text;
+      if (res.removed) cssRemoved = true;
+    }
+    if (cssRemoved && curCss !== prevCss) {
+      writeAtomic(dstCssPath, curCss);
     }
   }
 
@@ -182,12 +339,13 @@ export function uninstallPlugin({ targetDir = DEFAULT_TARGET_DIR } = {}) {
     ok: true,
     action: 'uninstall',
     targetDir,
+    modules: targets,
     jsRemoved,
     cssRemoved,
   };
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const flags = {};
   let cmd = '';
   for (let i = 0; i < argv.length; i += 1) {
@@ -198,7 +356,13 @@ function parseArgs(argv) {
     }
     if (tok === '--json') flags.json = true;
     else if (tok === '-h' || tok === '--help') flags.help = true;
-    else if (tok.startsWith('--target-dir=')) flags.targetDir = tok.slice('--target-dir='.length);
+    else if (tok === '--with-quota-pro') flags.withQuotaPro = true;
+    else if (tok === '--all') flags.all = true;
+    else if (tok.startsWith('--modules=')) flags.modules = tok.slice('--modules='.length);
+    else if (tok === '--modules' && argv[i + 1]) {
+      flags.modules = argv[i + 1];
+      i += 1;
+    } else if (tok.startsWith('--target-dir=')) flags.targetDir = tok.slice('--target-dir='.length);
     else if (tok === '--target-dir' && argv[i + 1]) {
       flags.targetDir = argv[i + 1];
       i += 1;
@@ -207,13 +371,31 @@ function parseArgs(argv) {
   return { cmd: cmd || 'status', flags };
 }
 
+function resolveCliInstallModules(flags) {
+  if (flags.all) return [...ALL_MODULES];
+  if (flags.modules !== undefined) {
+    const parsed = normalizeModules(flags.modules);
+    if (flags.withQuotaPro && !parsed.includes('quota-bar-pro')) {
+      return ALL_MODULES.filter((id) => parsed.includes(id) || id === 'quota-bar-pro');
+    }
+    return parsed;
+  }
+  if (flags.withQuotaPro) return [...ALL_MODULES];
+  return [...DEFAULT_MODULES];
+}
+
 function printHelp() {
-  console.log(`ghang-antigravity-local-ui installer
+  console.log(`ghang-antigravity-local-ui modular installer
 
 Usage:
-  node install.mjs install [--target-dir <dir>] [--json]
-  node install.mjs uninstall [--target-dir <dir>] [--json]
+  node install.mjs install [--with-quota-pro] [--all] [--modules <a,b>] [--target-dir <dir>] [--json]
+  node install.mjs uninstall [--modules <a,b>] [--target-dir <dir>] [--json]
   node install.mjs status [--target-dir <dir>] [--json]
+  node install.mjs list [--json]
+
+Modules:
+  remote-metrics  (default) ${MODULE_SPECS['remote-metrics'].summary}
+  quota-bar-pro   (opt-in)  ${MODULE_SPECS['quota-bar-pro'].summary}
 
 Default target dir: ${DEFAULT_TARGET_DIR}`);
 }
@@ -226,14 +408,39 @@ function main() {
   }
   const targetDir = flags.targetDir ? resolve(flags.targetDir) : DEFAULT_TARGET_DIR;
 
+  if (cmd === 'list') {
+    const items = ALL_MODULES.map((id) => ({
+      id,
+      default: MODULE_SPECS[id].default,
+      aliases: MODULE_SPECS[id].aliases,
+      jsFile: MODULE_SPECS[id].jsFile,
+      cssFile: MODULE_SPECS[id].cssFile,
+      summary: MODULE_SPECS[id].summary,
+    }));
+    if (flags.json) {
+      console.log(JSON.stringify({ modules: items }, null, 2));
+    } else {
+      console.log('Available modules:');
+      for (const item of items) {
+        const tag = item.default ? 'default' : 'opt-in';
+        console.log(`  - ${item.id} (${tag}): ${item.summary}`);
+      }
+    }
+    return;
+  }
+
   if (cmd === 'install') {
-    const res = installPlugin({ targetDir });
+    const modules = resolveCliInstallModules(flags);
+    const res = installPlugin({ targetDir, modules });
     if (flags.json) {
       console.log(JSON.stringify(res, null, 2));
     } else {
-      console.log(`✔ Installed ghang-antigravity-local-ui into ${res.targetDir}`);
+      console.log(`✔ Installed ghang-antigravity-local-ui [${res.modules.join(', ')}] into ${res.targetDir}`);
       console.log(`  custom.js : ${res.jsChanged ? 'updated' : 'already up-to-date'}`);
       console.log(`  custom.css: ${res.cssChanged ? 'updated' : 'already up-to-date'}`);
+      if (res.legacyMigrated) {
+        console.log('  Migrated legacy monolithic plugin block to modular markers.');
+      }
       if (res.patchDisabled || res.customCssDisabled || res.customJsDisabled) {
         console.warn('! Note: user/config.json currently disables enabled/modules.customCss/modules.customJs.');
       }
@@ -243,11 +450,11 @@ function main() {
   }
 
   if (cmd === 'uninstall') {
-    const res = uninstallPlugin({ targetDir });
+    const res = uninstallPlugin({ targetDir, modules: flags.modules });
     if (flags.json) {
       console.log(JSON.stringify(res, null, 2));
     } else {
-      console.log(`✔ Uninstalled ghang-antigravity-local-ui from ${res.targetDir}`);
+      console.log(`✔ Uninstalled ghang-antigravity-local-ui [${res.modules.join(', ')}] from ${res.targetDir}`);
       console.log(`  custom.js removed : ${res.jsRemoved}`);
       console.log(`  custom.css removed: ${res.cssRemoved}`);
     }
@@ -260,8 +467,14 @@ function main() {
       console.log(JSON.stringify(res, null, 2));
     } else {
       console.log(`Target: ${res.targetDir}`);
-      console.log(`  custom.js : ${res.jsInstalled ? 'installed' : 'not installed'}`);
-      console.log(`  custom.css: ${res.cssInstalled ? 'installed' : 'not installed'}`);
+      console.log(`  installed modules: ${res.installedModules.length ? res.installedModules.join(', ') : '(none)'}`);
+      for (const id of ALL_MODULES) {
+        const m = res.modules[id];
+        console.log(`  - ${id}: ${m.installed ? 'installed' : 'not installed'}`);
+      }
+      if (res.legacyBlockInstalled.js || res.legacyBlockInstalled.css) {
+        console.log('  legacy monolithic block: present (re-run install to migrate)');
+      }
     }
     return;
   }

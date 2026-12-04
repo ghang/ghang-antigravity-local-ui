@@ -6,8 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import {
-  PLUGIN_MARKER_END,
-  PLUGIN_MARKER_START,
+  MODULE_SPECS,
   installPlugin,
   uninstallPlugin,
 } from './install.mjs';
@@ -385,10 +384,10 @@ test('installPlugin bundles remote-metrics.js and uninstallPlugin removes it cle
     const res = installPlugin({ targetDir: dir });
     assert.equal(res.ok, true);
     const customJs = readFileSync(join(dir, 'custom.js'), 'utf8');
-    assert.ok(customJs.includes(PLUGIN_MARKER_START));
-    assert.ok(customJs.includes(PLUGIN_MARKER_END));
-    assert.ok(customJs.includes('__ag_teardown_quota_bar_fn'));
+    assert.ok(customJs.includes(MODULE_SPECS['remote-metrics'].markerStart));
+    assert.ok(customJs.includes(MODULE_SPECS['remote-metrics'].markerEnd));
     assert.ok(customJs.includes('__ag_teardown_remote_metrics_fn'));
+    assert.equal(customJs.includes('__ag_teardown_quota_bar_fn'), false);
 
     const un = uninstallPlugin({ targetDir: dir });
     assert.equal(un.jsRemoved, true);
