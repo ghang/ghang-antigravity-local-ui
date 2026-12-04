@@ -29,6 +29,7 @@ function loadLogicHelpers() {
       normalizeQuotaBarStyleValue,
       normalizeQuotaBarClickValue,
       normalizeQuotaBarReset5hValue,
+      normalizeQuotaBarUpstreamSkinValue,
       readBucketRemainingFraction,
       readResetSec,
       calcRemainingPct,
@@ -1254,4 +1255,49 @@ test('in-place tier upgrade detection: detectQuotaWindowResetOrJump, accountsDif
   assert.equal(userStatusCalls, 3, 'TTL expiry must re-query getUserStatus');
 
   for (const c of cleanups) c();
+});
+
+test('upstreamSkin toggle: defaults to local style, persists 5-field cookie, and scopes CSS neutralization', () => {
+  const h = loadLogicHelpers();
+
+  assert.equal(h.normalizeQuotaBarUpstreamSkinValue(undefined), false);
+  assert.equal(h.normalizeQuotaBarUpstreamSkinValue(false), false);
+  assert.equal(h.normalizeQuotaBarUpstreamSkinValue(true), true);
+  assert.equal(h.normalizeQuotaBarUpstreamSkinValue('upstream'), true);
+  assert.equal(h.normalizeQuotaBarUpstreamSkinValue('1'), true);
+
+  // When false, keeps compact 4-field cookie format
+  const encodedOff = h.encodePrefsCookieValue(
+    { style: 'bar', click: 'popover', reset5h: false, upstreamSkin: false },
+    1764000000,
+  );
+  assert.equal(encodedOff, 'bar|popover|0|1764000000');
+
+  // When true, emits 5-field cookie and round-trips via parsePrefsCookieString
+  const encodedOn = h.encodePrefsCookieValue(
+    { style: 'ring', click: 'refresh', reset5h: true, upstreamSkin: true },
+    1764000123,
+  );
+  assert.equal(encodedOn, 'ring|refresh|1|1764000123|1');
+  assert.deepEqual(h.parsePrefsCookieString(`ag_qb_prefs=${encodedOn}`), {
+    style: 'ring',
+    click: 'refresh',
+    reset5h: true,
+    upstreamSkin: true,
+    updatedAt: 1764000123,
+  });
+
+  const merged = h.mergeStoredPrefs(
+    { style: 'bar', click: 'popover', reset5h: false, upstreamSkin: false, updatedAt: 1764000050 },
+    { style: 'bar', click: 'popover', reset5h: false, upstreamSkin: true, updatedAt: 1764000200 },
+    { style: 'bar', click: 'popover', reset5h: false, upstreamSkin: false },
+  );
+  assert.equal(merged.source, 'cookie');
+  assert.equal(merged.prefs.upstreamSkin, true);
+  assert.equal(merged.needsLocalBackfill, true);
+
+  const css = readFileSync(CSS_PATH, 'utf8');
+  assert.ok(css.includes('data-ag-qb-upstream-skin-switch="1"'));
+  assert.ok(css.includes('#ag-sidebar-quota-wrap:not([data-ui-skin="upstream"]) #ag-sidebar-quota-btn'));
+  assert.ok(css.includes('#ag-sidebar-quota-wrap[data-compact="1"]:not([data-ui-skin="upstream"]) #ag-sidebar-quota-btn'));
 });

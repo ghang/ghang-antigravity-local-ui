@@ -60,6 +60,12 @@
     return s === 'true' || s === '1' || s === 'yes' || s === 'on';
   }
 
+  function normalizeQuotaBarUpstreamSkinValue(rawVal) {
+    if (typeof rawVal === 'boolean') return rawVal;
+    const s = String(rawVal ?? '').trim().toLowerCase();
+    return s === 'true' || s === '1' || s === 'yes' || s === 'on' || s === 'upstream';
+  }
+
   function readBucketRemainingFraction(bucket) {
     if (!bucket || typeof bucket !== 'object') return null;
     const rem = bucket.remaining;
@@ -541,8 +547,12 @@
     const style = normalizeQuotaBarStyleValue(prefsObj?.style);
     const click = normalizeQuotaBarClickValue(prefsObj?.click);
     const reset5h = normalizeQuotaBarReset5hValue(prefsObj?.reset5h) ? '1' : '0';
+    const upstreamSkin = normalizeQuotaBarUpstreamSkinValue(prefsObj?.upstreamSkin);
     const rawTs = Number(updatedAtSec);
     const ts = Number.isFinite(rawTs) && rawTs > 0 ? Math.floor(rawTs) : 0;
+    if (upstreamSkin) {
+      return `${style}|${click}|${reset5h}|${ts}|1`;
+    }
     return ts > 0 ? `${style}|${click}|${reset5h}|${ts}` : `${style}|${click}|${reset5h}`;
   }
 
@@ -567,27 +577,42 @@
       decoded = decodeURIComponent(rawVal);
     } catch (e) {}
     const fields = decoded.split('|');
-    if (fields.length !== 3 && fields.length !== 4) return null;
+    if (fields.length !== 3 && fields.length !== 4 && fields.length !== 5) return null;
     if (!fields[0] || !fields[1] || (fields[2] !== '0' && fields[2] !== '1')) return null;
     let updatedAt = 0;
-    if (fields.length === 4) {
+    if (fields.length >= 4) {
       if (!/^\d+$/.test(fields[3])) return null;
       const n = Number(fields[3]);
       updatedAt = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
     }
-    return {
+    if (fields.length === 5 && fields[4] !== '0' && fields[4] !== '1') return null;
+    const out = {
       style: normalizeQuotaBarStyleValue(fields[0]),
       click: normalizeQuotaBarClickValue(fields[1]),
       reset5h: fields[2] === '1',
       updatedAt
     };
+    if (fields.length === 5) {
+      out.upstreamSkin = fields[4] === '1';
+    }
+    return out;
   }
 
   function mergeStoredPrefs(localParsed, cookieParsed, defaults = {}) {
+    const hasUpstream =
+      (localParsed && typeof localParsed === 'object' && localParsed.upstreamSkin !== undefined) ||
+      (cookieParsed && typeof cookieParsed === 'object' && cookieParsed.upstreamSkin !== undefined) ||
+      (defaults && typeof defaults === 'object' && defaults.upstreamSkin !== undefined);
     const def = {
       style: normalizeQuotaBarStyleValue(defaults?.style),
       click: normalizeQuotaBarClickValue(defaults?.click),
-      reset5h: normalizeQuotaBarReset5hValue(defaults?.reset5h)
+      reset5h: normalizeQuotaBarReset5hValue(defaults?.reset5h),
+      upstreamSkin: normalizeQuotaBarUpstreamSkinValue(defaults?.upstreamSkin)
+    };
+    const buildPrefs = (entry) => {
+      const base = { style: entry.style, click: entry.click, reset5h: entry.reset5h };
+      if (hasUpstream) base.upstreamSkin = entry.upstreamSkin;
+      return base;
     };
     const normalizeEntry = (entry) => {
       if (!entry || typeof entry !== 'object') return null;
@@ -596,6 +621,8 @@
         style: entry.style !== undefined ? normalizeQuotaBarStyleValue(entry.style) : def.style,
         click: entry.click !== undefined ? normalizeQuotaBarClickValue(entry.click) : def.click,
         reset5h: entry.reset5h !== undefined ? normalizeQuotaBarReset5hValue(entry.reset5h) : def.reset5h,
+        upstreamSkin:
+          entry.upstreamSkin !== undefined ? normalizeQuotaBarUpstreamSkinValue(entry.upstreamSkin) : def.upstreamSkin,
         updatedAt: Number.isFinite(rawTs) && rawTs > 0 ? Math.floor(rawTs) : 0
       };
     };
@@ -606,7 +633,7 @@
     if (localEntry && cookieEntry) {
       if (cookieEntry.updatedAt > localEntry.updatedAt) {
         return {
-          prefs: { style: cookieEntry.style, click: cookieEntry.click, reset5h: cookieEntry.reset5h },
+          prefs: buildPrefs(cookieEntry),
           source: 'cookie',
           updatedAt: cookieEntry.updatedAt,
           needsLocalBackfill: true,
@@ -616,9 +643,10 @@
       const sameVals =
         localEntry.style === cookieEntry.style &&
         localEntry.click === cookieEntry.click &&
-        localEntry.reset5h === cookieEntry.reset5h;
+        localEntry.reset5h === cookieEntry.reset5h &&
+        localEntry.upstreamSkin === cookieEntry.upstreamSkin;
       return {
-        prefs: { style: localEntry.style, click: localEntry.click, reset5h: localEntry.reset5h },
+        prefs: buildPrefs(localEntry),
         source: 'local',
         updatedAt: Math.max(localEntry.updatedAt, cookieEntry.updatedAt),
         needsLocalBackfill: false,
@@ -628,7 +656,7 @@
 
     if (localEntry) {
       return {
-        prefs: { style: localEntry.style, click: localEntry.click, reset5h: localEntry.reset5h },
+        prefs: buildPrefs(localEntry),
         source: 'local',
         updatedAt: localEntry.updatedAt,
         needsLocalBackfill: false,
@@ -638,7 +666,7 @@
 
     if (cookieEntry) {
       return {
-        prefs: { style: cookieEntry.style, click: cookieEntry.click, reset5h: cookieEntry.reset5h },
+        prefs: buildPrefs(cookieEntry),
         source: 'cookie',
         updatedAt: cookieEntry.updatedAt,
         needsLocalBackfill: true,
@@ -647,7 +675,7 @@
     }
 
     return {
-      prefs: def,
+      prefs: buildPrefs(def),
       source: 'default',
       updatedAt: 0,
       needsLocalBackfill: false,
@@ -662,6 +690,8 @@
       clickLabel: '配额点击',
       reset5hLabel: '同时展示 5h 倒计时',
       reset5hDesc: '不勾选时仅显示周限额倒计时，5h 剩余 ≤25% 时自动切换',
+      upstreamSkinLabel: '使用主仓卡片视觉',
+      upstreamSkinDesc: '开启后使用船板 v6.3.2+ 静息褪灰与棱镜扫绿外观；关闭保留 local-ui 原版样式',
       styleBar: '进度条',
       styleRing: '圆环',
       styleCompact: '极简',
@@ -680,6 +710,8 @@
       clickLabel: 'クリック動作',
       reset5hLabel: '5時間リセットも同時表示',
       reset5hDesc: 'オフ時は週間リセットのみ表示（5時間残量 ≤25% で自動切替）',
+      upstreamSkinLabel: '本家カード外観を使用',
+      upstreamSkinDesc: 'オン時は v6.3.2+ モノクロ・プリズム外観を使用、オフ時は local-ui 標準スタイル',
       styleBar: 'バー',
       styleRing: 'リング',
       styleCompact: 'コンパクト',
@@ -698,6 +730,8 @@
       clickLabel: 'Quota Click',
       reset5hLabel: 'Also Show 5h Countdown',
       reset5hDesc: 'When off, shows weekly reset only; auto-switches to 5h when ≤25% left',
+      upstreamSkinLabel: 'Use Upstream Card Skin',
+      upstreamSkinDesc: 'When on, uses chuanban v6.3.2+ monochrome prism-sweep skin; off keeps local-ui crisp style',
       styleBar: 'Bar',
       styleRing: 'Ring',
       styleCompact: 'Compact',
@@ -767,6 +801,7 @@
           style: normalizeQuotaBarStyleValue(nextPrefs.style),
           click: normalizeQuotaBarClickValue(nextPrefs.click),
           reset5h: normalizeQuotaBarReset5hValue(nextPrefs.reset5h),
+          upstreamSkin: normalizeQuotaBarUpstreamSkinValue(nextPrefs.upstreamSkin),
           updatedAt: updatedAt > 0 ? updatedAt : Math.floor(Date.now() / 1000)
         })
       );
@@ -788,7 +823,8 @@
     const defaults = {
       style: normalizeQuotaBarStyleValue(cfg.quotaBarStyle ?? window.__ag_quota_bar_style),
       click: normalizeQuotaBarClickValue(cfg.quotaBarClick ?? window.__ag_quota_bar_click),
-      reset5h: normalizeQuotaBarReset5hValue(cfg.quotaBarReset5h ?? window.__ag_quota_bar_reset_5h)
+      reset5h: normalizeQuotaBarReset5hValue(cfg.quotaBarReset5h ?? window.__ag_quota_bar_reset_5h),
+      upstreamSkin: normalizeQuotaBarUpstreamSkinValue(cfg.quotaBarUpstreamSkin ?? window.__ag_quota_bar_upstream_skin)
     };
     const merged = mergeStoredPrefs(readPrefsFromLocalStorage(), readPrefsFromCookie(), defaults);
     const backfillTs = merged.updatedAt > 0 ? merged.updatedAt : Math.floor(Date.now() / 1000);
@@ -805,7 +841,8 @@
     const normalized = {
       style: normalizeQuotaBarStyleValue(nextPrefs.style),
       click: normalizeQuotaBarClickValue(nextPrefs.click),
-      reset5h: normalizeQuotaBarReset5hValue(nextPrefs.reset5h)
+      reset5h: normalizeQuotaBarReset5hValue(nextPrefs.reset5h),
+      upstreamSkin: normalizeQuotaBarUpstreamSkinValue(nextPrefs.upstreamSkin)
     };
     writePrefsToLocalStorage(normalized, updatedAt);
     writePrefsToCookie(normalized, updatedAt);
@@ -815,6 +852,7 @@
   window.__ag_quota_bar_style = prefs.style;
   window.__ag_quota_bar_click = prefs.click;
   window.__ag_quota_bar_reset_5h = prefs.reset5h;
+  window.__ag_quota_bar_upstream_skin = prefs.upstreamSkin;
 
   function getStylePref() {
     return normalizeQuotaBarStyleValue(prefs.style);
@@ -822,6 +860,10 @@
 
   function getReset5hPref() {
     return normalizeQuotaBarReset5hValue(prefs.reset5h);
+  }
+
+  function getUpstreamSkinPref() {
+    return normalizeQuotaBarUpstreamSkinValue(prefs.upstreamSkin);
   }
 
   function getClickPref() {
@@ -1454,6 +1496,7 @@
     const curStyle = getStylePref();
     const curClick = getClickPref();
     const curReset5h = getReset5hPref();
+    const curUpstreamSkin = getUpstreamSkinPref();
 
     const styleRows = document.querySelectorAll('[data-ag-quota-style-row="1"]');
     for (let i = 0; i < styleRows.length; i++) {
@@ -1522,6 +1565,20 @@
       if (sw) {
         if (sw.getAttribute('aria-checked') !== String(curReset5h)) sw.setAttribute('aria-checked', String(curReset5h));
         if (sw.getAttribute('aria-label') !== qbStrings.reset5hLabel) sw.setAttribute('aria-label', qbStrings.reset5hLabel);
+      }
+    }
+
+    const upstreamSkinRows = document.querySelectorAll('[data-ag-quota-upstream-skin-row="1"]');
+    for (let i = 0; i < upstreamSkinRows.length; i++) {
+      const row = upstreamSkinRows[i];
+      const lbl = row.querySelector('[data-ag-quota-upstream-skin-row-label="1"]');
+      if (lbl && lbl.textContent !== qbStrings.upstreamSkinLabel) lbl.textContent = qbStrings.upstreamSkinLabel;
+      const desc = row.querySelector('[data-ag-quota-upstream-skin-row-desc="1"]');
+      if (desc && desc.textContent !== qbStrings.upstreamSkinDesc) desc.textContent = qbStrings.upstreamSkinDesc;
+      const sw = row.querySelector('[data-ag-qb-upstream-skin-switch="1"]');
+      if (sw) {
+        if (sw.getAttribute('aria-checked') !== String(curUpstreamSkin)) sw.setAttribute('aria-checked', String(curUpstreamSkin));
+        if (sw.getAttribute('aria-label') !== qbStrings.upstreamSkinLabel) sw.setAttribute('aria-label', qbStrings.upstreamSkinLabel);
       }
     }
   }
@@ -1708,6 +1765,52 @@
       qbCard.appendChild(reset5hRow);
     }
 
+    if (!qbCard.querySelector('[data-ag-quota-upstream-skin-row="1"]')) {
+      const curUpstreamSkin = getUpstreamSkinPref();
+      const skinRow = document.createElement('div');
+      skinRow.setAttribute('data-ag-quota-upstream-skin-row', '1');
+      skinRow.setAttribute('data-ag-quota-ui', '1');
+      skinRow.className = rowClassName;
+
+      const leftCol = document.createElement('div');
+      leftCol.className = 'flex-1 flex flex-col gap-0.5';
+      const labelInner = document.createElement('div');
+      labelInner.className = 'flex items-center gap-1.5';
+      const labelSpan = document.createElement('span');
+      labelSpan.setAttribute('data-ag-quota-upstream-skin-row-label', '1');
+      labelSpan.textContent = qbStrings.upstreamSkinLabel;
+      labelInner.appendChild(labelSpan);
+      const descSpan = document.createElement('span');
+      descSpan.className = 'ag-qb-row-desc';
+      descSpan.setAttribute('data-ag-quota-upstream-skin-row-desc', '1');
+      descSpan.textContent = qbStrings.upstreamSkinDesc;
+      leftCol.appendChild(labelInner);
+      leftCol.appendChild(descSpan);
+
+      const rightCol = document.createElement('div');
+      rightCol.className = 'shrink-0 flex items-center';
+      const sw = document.createElement('button');
+      sw.type = 'button';
+      sw.setAttribute('role', 'switch');
+      sw.setAttribute('data-ag-qb-upstream-skin-switch', '1');
+      sw.setAttribute('aria-checked', String(curUpstreamSkin));
+      sw.setAttribute('aria-label', qbStrings.upstreamSkinLabel);
+      const thumb = document.createElement('span');
+      thumb.className = 'ag-qb-switch-thumb';
+      sw.appendChild(thumb);
+      sw.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const nextVal = !getUpstreamSkinPref();
+        setQuotaBarPrefs({ upstreamSkin: nextVal }, true);
+      });
+      rightCol.appendChild(sw);
+
+      skinRow.appendChild(leftCol);
+      skinRow.appendChild(rightCol);
+      qbCard.appendChild(skinRow);
+    }
+
     syncAppearanceQuotaSettingsRows();
     return true;
   }
@@ -1717,12 +1820,17 @@
     const next = {
       style: nextPrefs.style !== undefined ? normalizeQuotaBarStyleValue(nextPrefs.style) : prefs.style,
       click: nextPrefs.click !== undefined ? normalizeQuotaBarClickValue(nextPrefs.click) : prefs.click,
-      reset5h: nextPrefs.reset5h !== undefined ? normalizeQuotaBarReset5hValue(nextPrefs.reset5h) : prefs.reset5h
+      reset5h: nextPrefs.reset5h !== undefined ? normalizeQuotaBarReset5hValue(nextPrefs.reset5h) : prefs.reset5h,
+      upstreamSkin:
+        nextPrefs.upstreamSkin !== undefined
+          ? normalizeQuotaBarUpstreamSkinValue(nextPrefs.upstreamSkin)
+          : prefs.upstreamSkin
     };
     prefs = next;
     window.__ag_quota_bar_style = next.style;
     window.__ag_quota_bar_click = next.click;
     window.__ag_quota_bar_reset_5h = next.reset5h;
+    window.__ag_quota_bar_upstream_skin = next.upstreamSkin;
     if (persist) {
       writePrefsToStorage(next);
     }
@@ -1998,6 +2106,7 @@
     const stylePref = getStylePref();
     const clickPref = getClickPref();
     wrap.setAttribute('data-style-mode', stylePref);
+    wrap.setAttribute('data-ui-skin', getUpstreamSkinPref() ? 'upstream' : 'local');
     btn.setAttribute('data-style', stylePref);
     if (isFetching) btn.setAttribute('data-loading', '1');
     else btn.removeAttribute('data-loading');
