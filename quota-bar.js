@@ -18,15 +18,19 @@
   if (ctx?.config?.enabled === false) return;
   if (ctx?.modules?.quotaBar === false) return;
 
+  const QUOTA_TAKEOVER_PROTOCOL = 'chuanban-quota-v2';
+
   if (typeof window.__ag_teardown_quota_bar_fn === 'function') {
     try {
-      window.__ag_teardown_quota_bar_fn();
+      window.__ag_teardown_quota_bar_fn({ takeoverProtocol: QUOTA_TAKEOVER_PROTOCOL });
     } catch (e) {}
   }
 
   const STORAGE_KEY = 'ag-quota-cache-v1';
-  const PREFS_STORAGE_KEY = 'ag-quota-bar-prefs-v1';
-  const PREFS_COOKIE_KEY = 'ag_qb_prefs';
+  const PREFS_STORAGE_KEY = 'ag-local-ui-quota-prefs-v1';
+  const PREFS_COOKIE_KEY = 'ag_local_qb_prefs';
+  const LEGACY_PREFS_STORAGE_KEY = 'ag-quota-bar-prefs-v1';
+  const LEGACY_PREFS_COOKIE_KEY = 'ag_qb_prefs';
   const PREFS_COOKIE_MAX_AGE_SEC = 31536000;
   const SIDEBAR_WRAP_ID = 'ag-sidebar-quota-wrap';
   const SIDEBAR_BTN_ID = 'ag-sidebar-quota-btn';
@@ -64,6 +68,14 @@
     if (typeof rawVal === 'boolean') return rawVal;
     const s = String(rawVal ?? '').trim().toLowerCase();
     return s === 'true' || s === '1' || s === 'yes' || s === 'on' || s === 'upstream';
+  }
+
+  function normalizeQuotaBarCardFadeValue(rawVal) {
+    if (rawVal === undefined || rawVal === null || rawVal === '') return true;
+    if (typeof rawVal === 'boolean') return rawVal;
+    const s = String(rawVal).trim().toLowerCase();
+    if (s === 'false' || s === '0' || s === 'no' || s === 'off') return false;
+    return true;
   }
 
   function readBucketRemainingFraction(bucket) {
@@ -548,15 +560,19 @@
     const click = normalizeQuotaBarClickValue(prefsObj?.click);
     const reset5h = normalizeQuotaBarReset5hValue(prefsObj?.reset5h) ? '1' : '0';
     const upstreamSkin = normalizeQuotaBarUpstreamSkinValue(prefsObj?.upstreamSkin);
+    const cardFade = normalizeQuotaBarCardFadeValue(prefsObj?.cardFade);
     const rawTs = Number(updatedAtSec);
     const ts = Number.isFinite(rawTs) && rawTs > 0 ? Math.floor(rawTs) : 0;
+    if (!cardFade) {
+      return `${style}|${click}|${reset5h}|${ts}|${upstreamSkin ? '1' : '0'}|0`;
+    }
     if (upstreamSkin) {
       return `${style}|${click}|${reset5h}|${ts}|1`;
     }
     return ts > 0 ? `${style}|${click}|${reset5h}|${ts}` : `${style}|${click}|${reset5h}`;
   }
 
-  function parsePrefsCookieString(cookieStr, key = 'ag_qb_prefs') {
+  function parsePrefsCookieString(cookieStr, key = 'ag_local_qb_prefs') {
     const src = String(cookieStr || '');
     if (!src) return null;
     const partsList = src.split(';');
@@ -577,7 +593,7 @@
       decoded = decodeURIComponent(rawVal);
     } catch (e) {}
     const fields = decoded.split('|');
-    if (fields.length !== 3 && fields.length !== 4 && fields.length !== 5) return null;
+    if (fields.length !== 3 && fields.length !== 4 && fields.length !== 5 && fields.length !== 6) return null;
     if (!fields[0] || !fields[1] || (fields[2] !== '0' && fields[2] !== '1')) return null;
     let updatedAt = 0;
     if (fields.length >= 4) {
@@ -585,15 +601,19 @@
       const n = Number(fields[3]);
       updatedAt = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
     }
-    if (fields.length === 5 && fields[4] !== '0' && fields[4] !== '1') return null;
+    if (fields.length >= 5 && fields[4] !== '0' && fields[4] !== '1') return null;
+    if (fields.length === 6 && fields[5] !== '0' && fields[5] !== '1') return null;
     const out = {
       style: normalizeQuotaBarStyleValue(fields[0]),
       click: normalizeQuotaBarClickValue(fields[1]),
       reset5h: fields[2] === '1',
       updatedAt
     };
-    if (fields.length === 5) {
+    if (fields.length >= 5) {
       out.upstreamSkin = fields[4] === '1';
+    }
+    if (fields.length === 6) {
+      out.cardFade = fields[5] === '1';
     }
     return out;
   }
@@ -603,15 +623,21 @@
       (localParsed && typeof localParsed === 'object' && localParsed.upstreamSkin !== undefined) ||
       (cookieParsed && typeof cookieParsed === 'object' && cookieParsed.upstreamSkin !== undefined) ||
       (defaults && typeof defaults === 'object' && defaults.upstreamSkin !== undefined);
+    const hasCardFade =
+      (localParsed && typeof localParsed === 'object' && localParsed.cardFade !== undefined) ||
+      (cookieParsed && typeof cookieParsed === 'object' && cookieParsed.cardFade !== undefined) ||
+      (defaults && typeof defaults === 'object' && defaults.cardFade !== undefined);
     const def = {
       style: normalizeQuotaBarStyleValue(defaults?.style),
       click: normalizeQuotaBarClickValue(defaults?.click),
       reset5h: normalizeQuotaBarReset5hValue(defaults?.reset5h),
-      upstreamSkin: normalizeQuotaBarUpstreamSkinValue(defaults?.upstreamSkin)
+      upstreamSkin: normalizeQuotaBarUpstreamSkinValue(defaults?.upstreamSkin),
+      cardFade: normalizeQuotaBarCardFadeValue(defaults?.cardFade)
     };
     const buildPrefs = (entry) => {
       const base = { style: entry.style, click: entry.click, reset5h: entry.reset5h };
       if (hasUpstream) base.upstreamSkin = entry.upstreamSkin;
+      if (hasCardFade) base.cardFade = entry.cardFade;
       return base;
     };
     const normalizeEntry = (entry) => {
@@ -623,6 +649,7 @@
         reset5h: entry.reset5h !== undefined ? normalizeQuotaBarReset5hValue(entry.reset5h) : def.reset5h,
         upstreamSkin:
           entry.upstreamSkin !== undefined ? normalizeQuotaBarUpstreamSkinValue(entry.upstreamSkin) : def.upstreamSkin,
+        cardFade: entry.cardFade !== undefined ? normalizeQuotaBarCardFadeValue(entry.cardFade) : def.cardFade,
         updatedAt: Number.isFinite(rawTs) && rawTs > 0 ? Math.floor(rawTs) : 0
       };
     };
@@ -644,7 +671,8 @@
         localEntry.style === cookieEntry.style &&
         localEntry.click === cookieEntry.click &&
         localEntry.reset5h === cookieEntry.reset5h &&
-        localEntry.upstreamSkin === cookieEntry.upstreamSkin;
+        localEntry.upstreamSkin === cookieEntry.upstreamSkin &&
+        localEntry.cardFade === cookieEntry.cardFade;
       return {
         prefs: buildPrefs(localEntry),
         source: 'local',
@@ -682,6 +710,65 @@
       needsCookieBackfill: false
     };
   }
+
+  function isHorizontalFlexRow(el) {
+    if (!el || el.nodeType !== 1) return false;
+    try {
+      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        const cs = window.getComputedStyle(el);
+        if (cs) {
+          const display = String(cs.display || '').toLowerCase();
+          const dir = String(cs.flexDirection || '').toLowerCase();
+          if (display === 'flex' || display === 'inline-flex') {
+            return dir === 'row' || dir === 'row-reverse' || !dir;
+          }
+          if (display && display !== 'block' && display !== 'contents') {
+            return false;
+          }
+        }
+      }
+    } catch (e) {}
+    const cls = el.classList;
+    if (cls && typeof cls.contains === 'function' && (cls.contains('flex') || cls.contains('inline-flex'))) {
+      if (cls.contains('flex-col') || cls.contains('flex-col-reverse')) return false;
+      return true;
+    }
+    const clsName = typeof el.className === 'string' ? el.className : '';
+    if (clsName) {
+      const tokens = clsName.trim().split(/\s+/);
+      if (tokens.includes('flex') || tokens.includes('inline-flex')) {
+        if (tokens.includes('flex-col') || tokens.includes('flex-col-reverse')) return false;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function resolveSidebarMountTarget(settingsBtn) {
+    if (!settingsBtn || !settingsBtn.parentElement) return null;
+    const directParent = settingsBtn.parentElement;
+    const bodyEl = typeof document !== 'undefined' ? document.body : null;
+    const docEl = typeof document !== 'undefined' ? document.documentElement : null;
+    let anchor = settingsBtn;
+    let parent = directParent;
+    let hops = 0;
+    while (
+      parent &&
+      parent !== bodyEl &&
+      parent !== docEl &&
+      hops < 4 &&
+      isHorizontalFlexRow(parent)
+    ) {
+      const nextParent = parent.parentElement;
+      if (!nextParent || nextParent === bodyEl || nextParent === docEl) {
+        return { parent: directParent, anchor: settingsBtn };
+      }
+      anchor = parent;
+      parent = nextParent;
+      hops += 1;
+    }
+    return { parent, anchor };
+  }
   /* QUOTA_BAR_LOGIC_END */
 
   const SETTINGS_UI_STRINGS = {
@@ -692,6 +779,8 @@
       reset5hDesc: '不勾选时仅显示周限额倒计时，5h 剩余 ≤25% 时自动切换',
       upstreamSkinLabel: '使用主仓卡片视觉',
       upstreamSkinDesc: '开启后使用船板 v6.3.2+ 静息褪灰与棱镜扫绿外观；关闭保留 local-ui 原版样式',
+      cardFadeLabel: '卡片褪色',
+      cardFadeDesc: '开启褪色时卡片不干扰用户注意力，关闭时恢复色泽，更清晰可见',
       styleBar: '进度条',
       styleRing: '圆环',
       styleCompact: '极简',
@@ -712,6 +801,8 @@
       reset5hDesc: 'オフ時は週間リセットのみ表示（5時間残量 ≤25% で自動切替）',
       upstreamSkinLabel: '本家カード外観を使用',
       upstreamSkinDesc: 'オン時は v6.3.2+ モノクロ・プリズム外観を使用、オフ時は local-ui 標準スタイル',
+      cardFadeLabel: 'カードフェード',
+      cardFadeDesc: 'オン時は待機中に控えめな色調で集中を妨げず、オフ時は本来の色と視認性を保ちます',
       styleBar: 'バー',
       styleRing: 'リング',
       styleCompact: 'コンパクト',
@@ -732,6 +823,8 @@
       reset5hDesc: 'When off, shows weekly reset only; auto-switches to 5h when ≤25% left',
       upstreamSkinLabel: 'Use Upstream Card Skin',
       upstreamSkinDesc: 'When on, uses chuanban v6.3.2+ monochrome prism-sweep skin; off keeps local-ui crisp style',
+      cardFadeLabel: 'Card Fade',
+      cardFadeDesc: 'Dims the resting card to stay out of your way; turn off to restore full color and clarity',
       styleBar: 'Bar',
       styleRing: 'Ring',
       styleCompact: 'Compact',
@@ -773,9 +866,9 @@
     return SETTINGS_UI_STRINGS[lang] || SETTINGS_UI_STRINGS.en;
   }
 
-  function readPrefsFromLocalStorage() {
+  function readPrefsFromLocalStorage(key = PREFS_STORAGE_KEY) {
     try {
-      const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+      const raw = window.localStorage.getItem(key);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       return parsed && typeof parsed === 'object' ? parsed : null;
@@ -784,10 +877,10 @@
     }
   }
 
-  function readPrefsFromCookie() {
+  function readPrefsFromCookie(key = PREFS_COOKIE_KEY) {
     try {
       if (typeof document === 'undefined' || typeof document.cookie !== 'string') return null;
-      return parsePrefsCookieString(document.cookie, PREFS_COOKIE_KEY);
+      return parsePrefsCookieString(document.cookie, key);
     } catch (e) {
       return null;
     }
@@ -802,6 +895,7 @@
           click: normalizeQuotaBarClickValue(nextPrefs.click),
           reset5h: normalizeQuotaBarReset5hValue(nextPrefs.reset5h),
           upstreamSkin: normalizeQuotaBarUpstreamSkinValue(nextPrefs.upstreamSkin),
+          cardFade: normalizeQuotaBarCardFadeValue(nextPrefs.cardFade),
           updatedAt: updatedAt > 0 ? updatedAt : Math.floor(Date.now() / 1000)
         })
       );
@@ -820,18 +914,50 @@
 
   function readPrefsFromStorage() {
     const cfg = ctx?.config || {};
+    const upstreamPresent = typeof window.__ag_boot_quota_bar_fn === 'function';
     const defaults = {
-      style: normalizeQuotaBarStyleValue(cfg.quotaBarStyle ?? window.__ag_quota_bar_style),
-      click: normalizeQuotaBarClickValue(cfg.quotaBarClick ?? window.__ag_quota_bar_click),
-      reset5h: normalizeQuotaBarReset5hValue(cfg.quotaBarReset5h ?? window.__ag_quota_bar_reset_5h),
-      upstreamSkin: normalizeQuotaBarUpstreamSkinValue(cfg.quotaBarUpstreamSkin ?? window.__ag_quota_bar_upstream_skin)
+      style: normalizeQuotaBarStyleValue(cfg.quotaBarStyle ?? (!upstreamPresent ? window.__ag_quota_bar_style : undefined)),
+      click: normalizeQuotaBarClickValue(cfg.quotaBarClick),
+      reset5h: normalizeQuotaBarReset5hValue(cfg.quotaBarReset5h ?? (!upstreamPresent ? window.__ag_quota_bar_reset_5h : undefined)),
+      upstreamSkin: normalizeQuotaBarUpstreamSkinValue(cfg.quotaBarUpstreamSkin ?? window.__ag_quota_bar_upstream_skin),
+      cardFade: normalizeQuotaBarCardFadeValue(cfg.quotaBarCardFade ?? (!upstreamPresent ? window.__ag_quota_bar_card_fade : undefined))
     };
-    const merged = mergeStoredPrefs(readPrefsFromLocalStorage(), readPrefsFromCookie(), defaults);
+    let rawLocal = readPrefsFromLocalStorage(PREFS_STORAGE_KEY);
+    let rawCookie = readPrefsFromCookie(PREFS_COOKIE_KEY);
+    let migratedFromLegacy = false;
+    if (!rawLocal && !rawCookie) {
+      const legacyLocal = readPrefsFromLocalStorage(LEGACY_PREFS_STORAGE_KEY);
+      const legacyCookie = readPrefsFromCookie(LEGACY_PREFS_COOKIE_KEY);
+      if (legacyLocal || legacyCookie) {
+        const sanitizeLegacy = (entry, fromLegacyCookie = false) => {
+          if (!entry || typeof entry !== 'object') return null;
+          const next = Object.assign({}, entry);
+          if (
+            upstreamPresent &&
+            normalizeQuotaBarClickValue(next.click) === 'refresh' &&
+            cfg.quotaBarClick === undefined
+          ) {
+            delete next.click;
+          }
+          if (fromLegacyCookie && upstreamPresent && next.upstreamSkin !== undefined) {
+            if (next.cardFade === undefined) {
+              next.cardFade = next.upstreamSkin;
+            }
+            delete next.upstreamSkin;
+          }
+          return next;
+        };
+        rawLocal = sanitizeLegacy(legacyLocal, false);
+        rawCookie = sanitizeLegacy(legacyCookie, true);
+        migratedFromLegacy = true;
+      }
+    }
+    const merged = mergeStoredPrefs(rawLocal, rawCookie, defaults);
     const backfillTs = merged.updatedAt > 0 ? merged.updatedAt : Math.floor(Date.now() / 1000);
-    if (merged.needsCookieBackfill) {
+    if (merged.needsCookieBackfill || migratedFromLegacy) {
       writePrefsToCookie(merged.prefs, backfillTs);
     }
-    if (merged.needsLocalBackfill) {
+    if (merged.needsLocalBackfill || migratedFromLegacy) {
       writePrefsToLocalStorage(merged.prefs, backfillTs);
     }
     return merged.prefs;
@@ -842,7 +968,8 @@
       style: normalizeQuotaBarStyleValue(nextPrefs.style),
       click: normalizeQuotaBarClickValue(nextPrefs.click),
       reset5h: normalizeQuotaBarReset5hValue(nextPrefs.reset5h),
-      upstreamSkin: normalizeQuotaBarUpstreamSkinValue(nextPrefs.upstreamSkin)
+      upstreamSkin: normalizeQuotaBarUpstreamSkinValue(nextPrefs.upstreamSkin),
+      cardFade: normalizeQuotaBarCardFadeValue(nextPrefs.cardFade)
     };
     writePrefsToLocalStorage(normalized, updatedAt);
     writePrefsToCookie(normalized, updatedAt);
@@ -853,6 +980,7 @@
   window.__ag_quota_bar_click = prefs.click;
   window.__ag_quota_bar_reset_5h = prefs.reset5h;
   window.__ag_quota_bar_upstream_skin = prefs.upstreamSkin;
+  window.__ag_quota_bar_card_fade = prefs.cardFade;
 
   function getStylePref() {
     return normalizeQuotaBarStyleValue(prefs.style);
@@ -864,6 +992,10 @@
 
   function getUpstreamSkinPref() {
     return normalizeQuotaBarUpstreamSkinValue(prefs.upstreamSkin);
+  }
+
+  function getCardFadePref() {
+    return normalizeQuotaBarCardFadeValue(prefs.cardFade);
   }
 
   function getClickPref() {
@@ -1497,6 +1629,7 @@
     const curClick = getClickPref();
     const curReset5h = getReset5hPref();
     const curUpstreamSkin = getUpstreamSkinPref();
+    const curCardFade = getCardFadePref();
 
     const styleRows = document.querySelectorAll('[data-ag-quota-style-row="1"]');
     for (let i = 0; i < styleRows.length; i++) {
@@ -1581,6 +1714,26 @@
         if (sw.getAttribute('aria-label') !== qbStrings.upstreamSkinLabel) sw.setAttribute('aria-label', qbStrings.upstreamSkinLabel);
       }
     }
+
+    const fadeRows = document.querySelectorAll('[data-ag-quota-fade-row="1"]');
+    if (!curUpstreamSkin) {
+      for (let i = 0; i < fadeRows.length; i++) {
+        fadeRows[i].remove();
+      }
+    } else {
+      for (let i = 0; i < fadeRows.length; i++) {
+        const row = fadeRows[i];
+        const lbl = row.querySelector('[data-ag-quota-fade-row-label="1"]');
+        if (lbl && lbl.textContent !== qbStrings.cardFadeLabel) lbl.textContent = qbStrings.cardFadeLabel;
+        const desc = row.querySelector('[data-ag-quota-fade-row-desc="1"]');
+        if (desc && desc.textContent !== qbStrings.cardFadeDesc) desc.textContent = qbStrings.cardFadeDesc;
+        const sw = row.querySelector('[data-ag-qb-fade-switch="1"]');
+        if (sw) {
+          if (sw.getAttribute('aria-checked') !== String(curCardFade)) sw.setAttribute('aria-checked', String(curCardFade));
+          if (sw.getAttribute('aria-label') !== qbStrings.cardFadeLabel) sw.setAttribute('aria-label', qbStrings.cardFadeLabel);
+        }
+      }
+    }
   }
 
   function ensureAppearanceQuotaSettingsRows() {
@@ -1589,6 +1742,11 @@
     const qbThemeRow = group.closest ? group.closest('.agy-card > div') : null;
     const qbCard = qbThemeRow ? qbThemeRow.parentElement : null;
     if (!qbCard) return false;
+    const qbHost =
+      (typeof window.__ag_ensure_plugin_settings_box === 'function' &&
+        window.__ag_ensure_plugin_settings_box(qbCard, qbThemeRow)) ||
+      (qbCard.querySelector && qbCard.querySelector(':scope > [data-ag-plugin-settings-box="1"]')) ||
+      qbCard;
 
     const sampleBtn = group.querySelector('button[data-ag-native-theme-slot="light"]') || group.querySelector('button');
     const btnClassName = sampleBtn ? sampleBtn.className : '';
@@ -1684,7 +1842,7 @@
           setQuotaBarPrefs({ style: val }, true);
         }
       );
-      qbCard.appendChild(styleRow);
+      qbHost.appendChild(styleRow);
     }
 
     if (!qbCard.querySelector('[data-ag-quota-click-row="1"]')) {
@@ -1716,7 +1874,7 @@
           setQuotaBarPrefs({ click: val }, true);
         }
       );
-      qbCard.appendChild(clickRow);
+      qbHost.appendChild(clickRow);
     }
 
     if (!qbCard.querySelector('[data-ag-quota-reset5h-row="1"]')) {
@@ -1762,7 +1920,7 @@
 
       reset5hRow.appendChild(leftCol);
       reset5hRow.appendChild(rightCol);
-      qbCard.appendChild(reset5hRow);
+      qbHost.appendChild(reset5hRow);
     }
 
     if (!qbCard.querySelector('[data-ag-quota-upstream-skin-row="1"]')) {
@@ -1808,7 +1966,62 @@
 
       skinRow.appendChild(leftCol);
       skinRow.appendChild(rightCol);
-      qbCard.appendChild(skinRow);
+      qbHost.appendChild(skinRow);
+    }
+
+    if (getUpstreamSkinPref()) {
+      if (!qbCard.querySelector('[data-ag-quota-fade-row="1"]')) {
+        const curCardFade = getCardFadePref();
+        const fadeRow = document.createElement('div');
+        fadeRow.setAttribute('data-ag-quota-fade-row', '1');
+        fadeRow.setAttribute('data-ag-quota-ui', '1');
+        fadeRow.className = rowClassName;
+
+        const leftCol = document.createElement('div');
+        leftCol.className = 'flex-1 flex flex-col gap-0.5';
+        const labelInner = document.createElement('div');
+        labelInner.className = 'flex items-center gap-1.5';
+        const labelSpan = document.createElement('span');
+        labelSpan.setAttribute('data-ag-quota-fade-row-label', '1');
+        labelSpan.textContent = qbStrings.cardFadeLabel;
+        labelInner.appendChild(labelSpan);
+        const descSpan = document.createElement('span');
+        descSpan.className = 'ag-qb-row-desc';
+        descSpan.setAttribute('data-ag-quota-fade-row-desc', '1');
+        descSpan.textContent = qbStrings.cardFadeDesc;
+        leftCol.appendChild(labelInner);
+        leftCol.appendChild(descSpan);
+
+        const rightCol = document.createElement('div');
+        rightCol.className = 'shrink-0 flex items-center';
+        const sw = document.createElement('button');
+        sw.type = 'button';
+        sw.setAttribute('role', 'switch');
+        sw.setAttribute('data-ag-qb-fade-switch', '1');
+        sw.setAttribute('aria-checked', String(curCardFade));
+        sw.setAttribute('aria-label', qbStrings.cardFadeLabel);
+        const thumb = document.createElement('span');
+        thumb.className = 'ag-qb-switch-thumb';
+        sw.appendChild(thumb);
+        sw.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const nextVal = !getCardFadePref();
+          setQuotaBarPrefs({ cardFade: nextVal }, true);
+        });
+        rightCol.appendChild(sw);
+
+        fadeRow.appendChild(leftCol);
+        fadeRow.appendChild(rightCol);
+        const skinRowEl = qbCard.querySelector('[data-ag-quota-upstream-skin-row="1"]');
+        if (skinRowEl && skinRowEl.parentElement === qbHost && skinRowEl.nextSibling) {
+          qbHost.insertBefore(fadeRow, skinRowEl.nextSibling);
+        } else {
+          qbHost.appendChild(fadeRow);
+        }
+      }
+    } else {
+      qbCard.querySelectorAll('[data-ag-quota-fade-row="1"]').forEach((el) => el.remove());
     }
 
     syncAppearanceQuotaSettingsRows();
@@ -1824,16 +2037,19 @@
       upstreamSkin:
         nextPrefs.upstreamSkin !== undefined
           ? normalizeQuotaBarUpstreamSkinValue(nextPrefs.upstreamSkin)
-          : prefs.upstreamSkin
+          : prefs.upstreamSkin,
+      cardFade: nextPrefs.cardFade !== undefined ? normalizeQuotaBarCardFadeValue(nextPrefs.cardFade) : prefs.cardFade
     };
     prefs = next;
     window.__ag_quota_bar_style = next.style;
     window.__ag_quota_bar_click = next.click;
     window.__ag_quota_bar_reset_5h = next.reset5h;
     window.__ag_quota_bar_upstream_skin = next.upstreamSkin;
+    window.__ag_quota_bar_card_fade = next.cardFade;
     if (persist) {
       writePrefsToStorage(next);
     }
+    ensureAppearanceQuotaSettingsRows();
     syncAppearanceQuotaSettingsRows();
     renderAll();
   }
@@ -1985,11 +2201,12 @@
 
   function ensureSidebarWrap() {
     const settingsBtn = document.querySelector('[data-testid="settings-button"]');
-    if (!settingsBtn || !settingsBtn.parentElement) {
+    const mountTarget = resolveSidebarMountTarget(settingsBtn);
+    if (!mountTarget) {
       document.getElementById(SIDEBAR_WRAP_ID)?.remove();
       return null;
     }
-    const parent = settingsBtn.parentElement;
+    const { parent, anchor } = mountTarget;
     if (parent !== observedSidebarEl) {
       if (sidebarResizeObserver) {
         try {
@@ -2020,8 +2237,8 @@
       wrap.id = SIDEBAR_WRAP_ID;
       wrap.setAttribute('data-ag-quota-ui', '1');
     }
-    if (wrap.parentElement !== parent || wrap.nextElementSibling !== settingsBtn) {
-      parent.insertBefore(wrap, settingsBtn);
+    if (wrap.parentElement !== parent || wrap.nextElementSibling !== anchor) {
+      parent.insertBefore(wrap, anchor);
     }
     if (sidebarCompact) {
       wrap.setAttribute('data-compact', '1');
@@ -2105,9 +2322,13 @@
     const isZh = isZhLang();
     const stylePref = getStylePref();
     const clickPref = getClickPref();
+    const upstreamSkinPref = getUpstreamSkinPref();
+    const effectiveCardFade = upstreamSkinPref && getCardFadePref();
     wrap.setAttribute('data-style-mode', stylePref);
-    wrap.setAttribute('data-ui-skin', getUpstreamSkinPref() ? 'upstream' : 'local');
+    wrap.setAttribute('data-ui-skin', upstreamSkinPref ? 'upstream' : 'local');
+    wrap.setAttribute('data-card-fade', effectiveCardFade ? '1' : '0');
     btn.setAttribute('data-style', stylePref);
+    btn.setAttribute('data-card-fade', effectiveCardFade ? '1' : '0');
     if (isFetching) btn.setAttribute('data-loading', '1');
     else btn.removeAttribute('data-loading');
 
@@ -2815,8 +3036,19 @@
     }
 
     const curModel = readActiveModelName();
-    if (curModel !== activeModelLabel || !document.getElementById(SIDEBAR_WRAP_ID)) {
+    const existingWrap = document.getElementById(SIDEBAR_WRAP_ID);
+    if (curModel !== activeModelLabel || !existingWrap) {
       renderAll();
+    } else {
+      const settingsBtn = document.querySelector('[data-testid="settings-button"]');
+      const mountTarget = resolveSidebarMountTarget(settingsBtn);
+      if (
+        !mountTarget ||
+        existingWrap.parentElement !== mountTarget.parent ||
+        existingWrap.nextElementSibling !== mountTarget.anchor
+      ) {
+        renderAll();
+      }
     }
 
     if (!initialHookSynced && quotaState.groups.length > 0 && typeof getHooks().onQuotaUpdated === 'function') {
@@ -2965,7 +3197,7 @@
       document.getElementById(PILL_ID)?.remove();
       document.getElementById(TOOLTIP_ID)?.remove();
       document
-        .querySelectorAll('[data-ag-quota-style-row="1"], [data-ag-quota-click-row="1"], [data-ag-quota-reset5h-row="1"]')
+        .querySelectorAll('[data-ag-quota-style-row="1"], [data-ag-quota-click-row="1"], [data-ag-quota-reset5h-row="1"], [data-ag-quota-upstream-skin-row="1"], [data-ag-quota-fade-row="1"]')
         .forEach((el) => el.remove());
     } catch (e) {}
   }

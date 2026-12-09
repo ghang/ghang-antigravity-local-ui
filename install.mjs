@@ -162,7 +162,13 @@ export function removePluginBlock(
 function readConfigFlags(targetDir) {
   const cfgPath = join(targetDir, 'config.json');
   if (!existsSync(cfgPath)) {
-    return { exists: false, customCssDisabled: false, customJsDisabled: false, patchDisabled: false };
+    return {
+      exists: false,
+      customCssDisabled: false,
+      customJsDisabled: false,
+      patchDisabled: false,
+      quotaBarDisabled: false,
+    };
   }
   try {
     const cfg = JSON.parse(readFileSync(cfgPath, 'utf8').replace(/^\uFEFF/, ''));
@@ -171,9 +177,16 @@ function readConfigFlags(targetDir) {
       patchDisabled: cfg?.enabled === false,
       customCssDisabled: cfg?.modules?.customCss === false,
       customJsDisabled: cfg?.modules?.customJs === false,
+      quotaBarDisabled: cfg?.modules?.quotaBar !== true,
     };
   } catch {
-    return { exists: true, customCssDisabled: false, customJsDisabled: false, patchDisabled: false };
+    return {
+      exists: true,
+      customCssDisabled: false,
+      customJsDisabled: false,
+      patchDisabled: false,
+      quotaBarDisabled: false,
+    };
   }
 }
 
@@ -443,6 +456,11 @@ function main() {
       }
       if (res.patchDisabled || res.customCssDisabled || res.customJsDisabled) {
         console.warn('! Note: user/config.json currently disables enabled/modules.customCss/modules.customJs.');
+      }
+      if (res.modules.includes('quota-bar-pro') && res.exists && res.quotaBarDisabled) {
+        console.warn(
+          '! Note: chuanban >= v6.3.7 defaults modules.quotaBar to false. Enable "配额监控" in Settings -> Appearance or set modules.quotaBar: true in user/config.json for quota-bar-pro to activate.',
+        );
       }
       console.log('  Hot-reload will apply within ~2.5s if theme-patch daemon is running.');
     }

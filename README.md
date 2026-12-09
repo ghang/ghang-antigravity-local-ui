@@ -12,9 +12,9 @@
 
 | 能力 / 模块 | 所属位置 | 默认状态 | 说明 |
 |---|---|---|---|
-| **基础配额卡片 + 顶栏胶囊（手动点击刷新版）** | 上游主仓 `>= v6.3.2` 内置 | 随主仓默认开启 | 零后台自动轮询、15s 冷却保护，含 `v6.3.2` 视觉细化（静息褪灰 + 悬浮棱镜扫绿） |
+| **基础配额卡片 + 顶栏胶囊（手动点击刷新版）** | 上游主仓 `>= v6.3.2` 内置 | `>= v6.3.7` 默认关闭，可在外观设置按需开启 | 零后台自动轮询、15s 冷却保护，含 `v6.3.2` 视觉细化（静息褪灰 + 悬浮棱镜扫绿） |
 | **`remote-metrics`（Remote SSH 会话指标回退）** | 本仓库（默认模块） | **`install` 默认安装** | 主仓暂未覆盖的场景；仅在 Remote SSH 窗口 `dbFound: false` 时激活，零冲突纯增量叠加 |
-| **`quota-bar-pro`（自动轮询强化版配额卡片）** | 本仓库（可选模块） | **Opt-in 按需安装** | 保留 60s 定时轮询 / 切窗 / 对话结束自动刷新；启用时通过 `window.__ag_teardown_quota_bar_fn()` 接管主仓内置卡片（**会覆盖主仓卡片视觉细化，自动轮询风控风险需自担**） |
+| **`quota-bar-pro`（自动轮询强化版配额卡片）** | 本仓库（可选模块） | **Opt-in 按需安装** | 保留 60s 定时轮询 / 切窗 / 对话结束自动刷新；通过 `window.__ag_teardown_quota_bar_fn({ takeoverProtocol: 'chuanban-quota-v2' })` 显式接管主仓内置卡片（兼容 `v6.3.10+`），默认保留 local-ui 原版清晰样式，并可在外观设置随时切换「使用主仓卡片视觉」与「卡片褪色」（自动轮询风控风险需自担） |
 
 ---
 
@@ -46,25 +46,27 @@
 
 ### 2. 自动轮询强化版配额监控（`quota-bar-pro`，可选安装）
 
-> 若你已经在使用主仓 `>= v6.3.2` 且满意「点击主动刷新」，**无需安装本模块**。仅当你需要后台自动轮询、切窗/对话结束自动刷新时显式选用（启用时将自动调用主仓预留的 `window.__ag_teardown_quota_bar_fn()` 接管左下角卡片与顶栏胶囊）。
+> 若你已经在使用主仓 `>= v6.3.2` 且满意「点击主动刷新」，**无需安装本模块**。仅当你需要后台自动轮询、切窗/对话结束自动刷新时显式选用（启用时将自动调用主仓预留的 `window.__ag_teardown_quota_bar_fn({ takeoverProtocol: 'chuanban-quota-v2' })` 显式接管左下角卡片与顶栏胶囊，兼容 `v6.3.10+`）。
 
 - **左下角全局池常驻卡片**（系统设置上方）
-  - 实时展示 **Gemini 全局池** 的 `周限额` 与 `5h限额` 剩余百分比与三级预警色（`>25%` 正常、`11%–25%` 橙色预警、`<=10%` 红色告警）。
+  - 实时展示 **Gemini 全局池** 的 `周限额` 与 `5h限额` 剩余百分比与三级预警色（`>25%` 正常、`11%–25%` 橙色预警、`<=10%` 红色告警），并已适配 Antigravity `2.39+` / Insiders 侧栏水平包裹行挂载与运行期自愈。
   - 侧边栏收窄至 `<110px` 时通过 `ResizeObserver` 自动折叠为居中紧凑双圆环。
   - 默认显示周限额重置倒计时；当 `5h` 剩余 `<= 25%` 且比周限额更紧时自动切换显示 `5h` 重置倒计时（也可在外观设置开启双倒计时并列展示）。
 - **顶栏独立配额池胶囊**（`#ag-titlebar-quota-pill`）
   - 当前会话切换至独立配额池模型（如 Claude / GPT / Pro 下的 Argon）时，在面包屑标题右侧自动挂载独立配额胶囊；切回 Gemini 自动隐藏。
-- **详情浮窗 & 外观设置页即时可配**（`系统设置 → 常规设置 → 外观`）
+- **详情浮窗 & 外观设置页即时可配**（`系统设置 → 常规设置 → 外观`，优先挂载在主仓绿色插件设置分组 `[data-ag-plugin-settings-box="1"]` 内，并通过独立键 `ag-local-ui-quota-prefs-v1` / `ag_local_qb_prefs` 隔离持久化与跨窗口同步）
   - **配额样式**：`进度条` / `圆环` / `极简`（同步切换左下角卡与顶栏胶囊；`极简` 为与系统设置齐平的单行双环/单环，点击小圆环可直接刷新，悬停预览多池详情）
   - **配额点击**：`详情卡` / `刷新` / `设置`（后两者支持悬停预览详情）
   - **同时展示 5h 倒计时**：开关（Cookie + `localStorage` 双写，跨重启换端口持久化与多窗口实时同步）
+  - **使用主仓卡片视觉**：开关（关闭时保留 local-ui 原版清晰样式；开启后复用主仓静息褪灰与棱镜扫绿外观）
+  - **卡片褪色**：联动开关（仅在开启「使用主仓卡片视觉」时显示，关闭后静置恢复全彩高对比）
 
 ---
 
 ## 环境要求
 
 - macOS / Windows / Linux 下的 Antigravity 客户端
-- 已安装 [chuanban-antigravity-theme-patch](https://github.com/Anarcadia/chuanban-antigravity-theme-patch)（推荐 `>= 6.3.2`；若为 `6.0.0–6.3.1` 老版本仍可使用 `--with-quota-pro` 安装完整配额卡片）
+- 已安装 [chuanban-antigravity-theme-patch](https://github.com/Anarcadia/chuanban-antigravity-theme-patch)（推荐 `>= 6.3.2`；若为 `6.0.0–6.3.1` 老版本仍可使用 `--with-quota-pro` 安装完整配额卡片；若为 `>= 6.3.7` 且使用 `quota-bar-pro`，需在设置页开启配额监控或在 `user/config.json` 设置 `modules.quotaBar: true`）
 
 ---
 
@@ -105,7 +107,7 @@ node install.mjs uninstall                           # 完整卸载全部模块�
 
 1. 如只需 **Remote SSH 会话指标回退**：将 [remote-metrics.js](./remote-metrics.js) 追加到 `~/.gemini/antigravity/theme-patch/user/custom.js`；
 2. 如还需 **自动轮询强化版配额卡片**：额外将 [quota-bar.css](./quota-bar.css) 追加到 `user/custom.css`，并将 [quota-bar.js](./quota-bar.js) 追加到 `user/custom.js`；
-3. 确保 `~/.gemini/antigravity/theme-patch/user/config.json` 中 `enabled`、`modules.customCss`、`modules.customJs` 均为 `true`（默认即为 `true`）。
+3. 确保 `~/.gemini/antigravity/theme-patch/user/config.json` 中 `enabled`、`modules.customCss`、`modules.customJs` 均为 `true`（默认即为 `true`）；如安装了 `quota-bar-pro` 且主仓为 `>= v6.3.7`，还需确保在设置页开启配额监控或将 `modules.quotaBar` 设为 `true`。
 
 ---
 

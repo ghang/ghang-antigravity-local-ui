@@ -30,6 +30,9 @@ function loadLogicHelpers() {
       normalizeQuotaBarClickValue,
       normalizeQuotaBarReset5hValue,
       normalizeQuotaBarUpstreamSkinValue,
+      normalizeQuotaBarCardFadeValue,
+      isHorizontalFlexRow,
+      resolveSidebarMountTarget,
       readBucketRemainingFraction,
       readResetSec,
       calcRemainingPct,
@@ -859,21 +862,21 @@ test('prefs dual-write persistence: cookie helpers and cross-port restart recove
   const encoded = h.encodePrefsCookieValue({ style: 'compact', click: 'refresh', reset5h: true }, 1764000000);
   assert.equal(encoded, 'compact|refresh|1|1764000000');
 
-  assert.deepEqual(h.parsePrefsCookieString(`foo=bar; ag_qb_prefs=${encoded}; baz=1`), {
+  assert.deepEqual(h.parsePrefsCookieString(`foo=bar; ag_local_qb_prefs=${encoded}; baz=1`), {
     style: 'compact',
     click: 'refresh',
     reset5h: true,
     updatedAt: 1764000000,
   });
-  assert.deepEqual(h.parsePrefsCookieString('ag_qb_prefs=ring|settings|0'), {
+  assert.deepEqual(h.parsePrefsCookieString('ag_local_qb_prefs=ring|settings|0'), {
     style: 'ring',
     click: 'settings',
     reset5h: false,
     updatedAt: 0,
   });
-  assert.equal(h.parsePrefsCookieString('ag_qb_prefs=bad|value'), null);
-  assert.equal(h.parsePrefsCookieString('ag_qb_prefs=bar|popover|yes|123'), null);
-  assert.equal(h.parsePrefsCookieString('ag_qb_prefs=bar|popover|1|abc'), null);
+  assert.equal(h.parsePrefsCookieString('ag_local_qb_prefs=bad|value'), null);
+  assert.equal(h.parsePrefsCookieString('ag_local_qb_prefs=bar|popover|yes|123'), null);
+  assert.equal(h.parsePrefsCookieString('ag_local_qb_prefs=bar|popover|1|abc'), null);
 
   // Empty localStorage + preserved cookie (restart on new port) -> restores from cookie and backfills localStorage
   const fromCookie = h.mergeStoredPrefs(
@@ -1047,7 +1050,7 @@ test('prefs dual-write persistence: cookie helpers and cross-port restart recove
   s1.window.__ag_set_quota_prefs_fn({ style: 'compact', reset5h: true }, true);
   assert.equal(s1.window.__ag_quota_bar_reset_5h, true);
   assert.equal(s1.window.__ag_quota_bar_style, 'compact');
-  assert.ok(writtenCookies.some((c) => /ag_qb_prefs=compact\|popover\|1\|\d+/.test(c)));
+  assert.ok(writtenCookies.some((c) => /ag_local_qb_prefs=compact\|popover\|1\|\d+/.test(c)));
   assert.ok(writtenCookies.some((c) => c.includes('Path=/') && c.includes('Max-Age=31536000') && c.includes('SameSite=Lax') && c.includes('Secure')));
   s1.cleanup();
 
@@ -1056,7 +1059,7 @@ test('prefs dual-write persistence: cookie helpers and cross-port restart recove
   const s2 = bootOnPort(61234, port2Storage);
   assert.equal(s2.window.__ag_quota_bar_reset_5h, true, 'reset5h must survive port change via cookie');
   assert.equal(s2.window.__ag_quota_bar_style, 'compact', 'style must survive port change via cookie');
-  const hydrated = JSON.parse(port2Storage.get('ag-quota-bar-prefs-v1') || '{}');
+  const hydrated = JSON.parse(port2Storage.get('ag-local-ui-quota-prefs-v1') || '{}');
   assert.equal(hydrated.reset5h, true);
   assert.equal(hydrated.style, 'compact');
   s2.cleanup();
@@ -1279,7 +1282,7 @@ test('upstreamSkin toggle: defaults to local style, persists 5-field cookie, and
     1764000123,
   );
   assert.equal(encodedOn, 'ring|refresh|1|1764000123|1');
-  assert.deepEqual(h.parsePrefsCookieString(`ag_qb_prefs=${encodedOn}`), {
+  assert.deepEqual(h.parsePrefsCookieString(`ag_local_qb_prefs=${encodedOn}`), {
     style: 'ring',
     click: 'refresh',
     reset5h: true,
@@ -1300,4 +1303,845 @@ test('upstreamSkin toggle: defaults to local style, persists 5-field cookie, and
   assert.ok(css.includes('data-ag-qb-upstream-skin-switch="1"'));
   assert.ok(css.includes('#ag-sidebar-quota-wrap:not([data-ui-skin="upstream"]) #ag-sidebar-quota-btn'));
   assert.ok(css.includes('#ag-sidebar-quota-wrap[data-compact="1"]:not([data-ui-skin="upstream"]) #ag-sidebar-quota-btn'));
+});
+
+test('upstream v6.3.9 key isolation, storage event ignoring, one-time legacy migration, and explicit refresh persistence', () => {
+  const src = readFileSync(JS_PATH, 'utf8');
+
+  function runSession({ storageMap, cookieJar, prebootWindow = {} }) {
+    const cleanups = [];
+    const winListeners = new Map();
+    const makeEl = (tag = 'div') => ({
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      style: {},
+      attrs: new Map(),
+      children: [],
+      className: '',
+      textContent: '',
+      setAttribute(k, v) {
+        this.attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return this.attrs.has(k) ? this.attrs.get(k) : null;
+      },
+      hasAttribute(k) {
+        return this.attrs.has(k);
+      },
+      removeAttribute(k) {
+        this.attrs.delete(k);
+      },
+      appendChild(c) {
+        c.parentElement = this;
+        this.children.push(c);
+        return c;
+      },
+      insertBefore(c) {
+        c.parentElement = this;
+        this.children.push(c);
+        return c;
+      },
+      replaceChildren() {
+        this.children = [];
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector() {
+        return null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      closest() {
+        return null;
+      },
+      getBoundingClientRect() {
+        return { width: 200, height: 30, left: 0, top: 0, right: 200, bottom: 30 };
+      },
+      remove() {},
+    });
+    const doc = {
+      hidden: false,
+      visibilityState: 'visible',
+      documentElement: makeEl('html'),
+      body: makeEl('body'),
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: makeEl,
+      createElementNS: (_ns, tag) => makeEl(tag),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    Object.defineProperty(doc, 'cookie', {
+      get() {
+        return Array.from(cookieJar.entries())
+          .map(([k, v]) => `${k}=${v}`)
+          .join('; ');
+      },
+      set(raw) {
+        const first = String(raw || '').split(';')[0] || '';
+        const eq = first.indexOf('=');
+        if (eq > 0) {
+          cookieJar.set(first.slice(0, eq).trim(), first.slice(eq + 1).trim());
+        }
+      },
+    });
+
+    const sandbox = {
+      console,
+      Date,
+      Math,
+      JSON,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      WeakSet,
+      Map,
+      Set,
+      Element: class Element {},
+      performance: { now: () => Date.now() },
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 1,
+      clearInterval: () => {},
+      document: doc,
+      window: null,
+    };
+    sandbox.window = {
+      location: { protocol: 'https:', origin: 'https://127.0.0.1:55047' },
+      innerWidth: 1280,
+      innerHeight: 800,
+      localStorage: {
+        getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+        setItem: (k, v) => storageMap.set(k, String(v)),
+      },
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, new Set());
+        winListeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        winListeners.get(type)?.delete(fn);
+      },
+      ...prebootWindow,
+    };
+    sandbox.window.top = sandbox.window;
+
+    const ctx = {
+      config: { enabled: true },
+      modules: { metrics: false, quotaBar: true, tokenAnalytics: true },
+      onCleanup: (fn) => cleanups.push(fn),
+    };
+    const compiled = vm.runInNewContext(`(function(ctx, boot) {\n${src}\n})`, sandbox);
+    compiled(ctx, ctx);
+    return {
+      window: sandbox.window,
+      dispatchStorage(ev) {
+        for (const fn of winListeners.get('storage') || []) {
+          fn(ev);
+        }
+      },
+      cleanup: () => cleanups.forEach((fn) => fn()),
+    };
+  }
+
+  // 1) Isolation against upstream overwrite + global pollution
+  const isolatedStorage = new Map([
+    [
+      'ag-local-ui-quota-prefs-v1',
+      JSON.stringify({ style: 'bar', click: 'popover', reset5h: true, upstreamSkin: true, updatedAt: 1764000100 }),
+    ],
+    ['ag-quota-bar-prefs-v1', JSON.stringify({ style: 'bar', click: 'refresh', reset5h: false, updatedAt: 1764000999 })],
+  ]);
+  const isolatedCookies = new Map([
+    ['ag_local_qb_prefs', 'bar|popover|1|1764000100|1'],
+    ['ag_qb_prefs', 'bar|refresh|0|1764000999'],
+  ]);
+  const s1 = runSession({
+    storageMap: isolatedStorage,
+    cookieJar: isolatedCookies,
+    prebootWindow: {
+      __ag_boot_quota_bar_fn: () => {},
+      __ag_quota_bar_click: 'refresh',
+      __ag_quota_bar_style: 'ring',
+      __ag_quota_bar_reset_5h: false,
+    },
+  });
+  assert.equal(s1.window.__ag_quota_bar_click, 'popover');
+  assert.equal(s1.window.__ag_quota_bar_upstream_skin, true);
+  assert.equal(s1.window.__ag_quota_bar_style, 'bar');
+  assert.equal(s1.window.__ag_quota_bar_reset_5h, true);
+
+  // 2) Cross-window storage event for upstream legacy key is ignored
+  s1.dispatchStorage({
+    key: 'ag-quota-bar-prefs-v1',
+    newValue: JSON.stringify({ style: 'ring', click: 'refresh', reset5h: false }),
+  });
+  assert.equal(s1.window.__ag_quota_bar_click, 'popover');
+  assert.equal(s1.window.__ag_quota_bar_style, 'bar');
+  s1.cleanup();
+
+  // 3) One-time migration from upstream-poisoned legacy storage
+  const migrateStorage = new Map([
+    ['ag-quota-bar-prefs-v1', JSON.stringify({ style: 'compact', click: 'refresh', reset5h: true, updatedAt: 1764000500 })],
+  ]);
+  const migrateCookies = new Map();
+  const s2 = runSession({
+    storageMap: migrateStorage,
+    cookieJar: migrateCookies,
+    prebootWindow: {
+      __ag_boot_quota_bar_fn: () => {},
+      __ag_quota_bar_click: 'refresh',
+    },
+  });
+  assert.equal(s2.window.__ag_quota_bar_style, 'compact');
+  assert.equal(s2.window.__ag_quota_bar_reset_5h, true);
+  assert.equal(s2.window.__ag_quota_bar_click, 'popover');
+  const backfilled = JSON.parse(migrateStorage.get('ag-local-ui-quota-prefs-v1') || '{}');
+  assert.equal(backfilled.style, 'compact');
+  assert.equal(backfilled.reset5h, true);
+  assert.equal(backfilled.click, 'popover');
+  assert.ok((migrateCookies.get('ag_local_qb_prefs') || '').startsWith('compact|popover|1|'));
+
+  // 4) Explicit 'refresh' choice persists across reboot even with upstream present
+  s2.window.__ag_set_quota_prefs_fn({ click: 'refresh' }, true);
+  s2.cleanup();
+  const s3 = runSession({
+    storageMap: migrateStorage,
+    cookieJar: migrateCookies,
+    prebootWindow: {
+      __ag_boot_quota_bar_fn: () => {},
+      __ag_quota_bar_click: 'refresh',
+    },
+  });
+  assert.equal(s3.window.__ag_quota_bar_click, 'refresh');
+  s3.cleanup();
+});
+
+test('v6.3.10 takeover protocol v2 and cleanupQuotaBarDom removes all plugin settings rows', () => {
+  const src = readFileSync(JS_PATH, 'utf8');
+  const teardownCalls = [];
+  let upstreamTornDown = false;
+  const removedRows = [];
+
+  const makeRow = (attrName) => ({
+    attrName,
+    remove() {
+      removedRows.push(attrName);
+    },
+  });
+  const settingsRows = [
+    makeRow('data-ag-quota-style-row'),
+    makeRow('data-ag-quota-click-row'),
+    makeRow('data-ag-quota-reset5h-row'),
+    makeRow('data-ag-quota-upstream-skin-row'),
+    makeRow('data-ag-quota-fade-row'),
+  ];
+
+  const storageMap = new Map();
+  const doc = {
+    hidden: false,
+    visibilityState: 'visible',
+    cookie: '',
+    documentElement: { getAttribute: () => null },
+    body: { appendChild() {}, firstElementChild: null },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll(sel) {
+      if (String(sel).includes('data-ag-quota-fade-row')) {
+        return settingsRows.filter((r) => String(sel).includes(r.attrName));
+      }
+      return [];
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    WeakSet,
+    Map,
+    Set,
+    Element: class Element {},
+    performance: { now: () => Date.now() },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    document: doc,
+    window: null,
+  };
+  sandbox.window = {
+    location: { protocol: 'https:', origin: 'https://127.0.0.1:55048' },
+    innerWidth: 1280,
+    innerHeight: 800,
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => storageMap.set(k, String(v)),
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    __ag_teardown_quota_bar_fn(opts) {
+      teardownCalls.push(opts);
+      if (opts && opts.takeoverProtocol === 'chuanban-quota-v2') {
+        upstreamTornDown = true;
+        return true;
+      }
+      return false;
+    },
+  };
+  sandbox.window.top = sandbox.window;
+
+  const cleanups = [];
+  const ctx = {
+    config: { enabled: true },
+    modules: { metrics: false, quotaBar: true, tokenAnalytics: true },
+    onCleanup: (fn) => cleanups.push(fn),
+  };
+  vm.runInNewContext(`(function(ctx, boot) {\n${src}\n})`, sandbox)(ctx, ctx);
+
+  assert.equal(teardownCalls.length, 1);
+  assert.equal(teardownCalls[0]?.takeoverProtocol, 'chuanban-quota-v2');
+  assert.equal(upstreamTornDown, true);
+
+  for (const fn of cleanups) fn();
+  assert.deepEqual(removedRows.sort(), [
+    'data-ag-quota-click-row',
+    'data-ag-quota-fade-row',
+    'data-ag-quota-reset5h-row',
+    'data-ag-quota-style-row',
+    'data-ag-quota-upstream-skin-row',
+  ]);
+});
+
+test('v6.3.10 2.39+ resolveSidebarMountTarget skips horizontal flex wrappers and mounts cleanly in VM', () => {
+  const h = loadLogicHelpers();
+
+  const mkNode = (className, children = []) => {
+    const tokens = new Set(String(className || '').trim().split(/\s+/).filter(Boolean));
+    const el = {
+      nodeType: 1,
+      className: String(className || ''),
+      classList: { contains: (c) => tokens.has(c) },
+      parentElement: null,
+      children: [],
+    };
+    for (const c of children) {
+      c.parentElement = el;
+      el.children.push(c);
+    }
+    return el;
+  };
+
+  // 1) Standard vertical flex-col container -> mounts directly before settingsBtn
+  const btn1 = mkNode('');
+  const col1 = mkNode('flex flex-col', [btn1]);
+  const root1 = mkNode('', [col1]);
+  assert.ok(root1);
+  assert.deepEqual(h.resolveSidebarMountTarget(btn1), { parent: col1, anchor: btn1 });
+
+  // 2) Single horizontal wrapper (2.39+ showWslLabel row) inside flex-col
+  const btn2 = mkNode('');
+  const wslBtn2 = mkNode('');
+  const row2 = mkNode('flex items-center min-w-0', [btn2, wslBtn2]);
+  const col2 = mkNode('flex flex-col', [row2]);
+  mkNode('', [col2]);
+  assert.deepEqual(h.resolveSidebarMountTarget(btn2), { parent: col2, anchor: row2 });
+
+  // 3) Double nested horizontal wrapper inside flex-col
+  const btn3 = mkNode('');
+  const innerRow3 = mkNode('inline-flex items-center', [btn3]);
+  const outerRow3 = mkNode('flex items-center gap-1', [innerRow3]);
+  const col3 = mkNode('flex flex-col', [outerRow3]);
+  mkNode('', [col3]);
+  assert.deepEqual(h.resolveSidebarMountTarget(btn3), { parent: col3, anchor: outerRow3 });
+
+  // 4) Top-level boundary fallback when parent has no outer container
+  const btn4 = mkNode('');
+  const orphanRow = mkNode('flex items-center', [btn4]);
+  assert.deepEqual(h.resolveSidebarMountTarget(btn4), { parent: orphanRow, anchor: btn4 });
+
+  // 5) VM DOM mount verification: mounts #ag-sidebar-quota-wrap inside flex-col before horizontal row
+  const src = readFileSync(JS_PATH, 'utf8');
+  const makeDomEl = (tag = 'div', className = '') => {
+    const attrs = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      id: '',
+      className,
+      classList: { contains: (c) => el.className.split(/\s+/).includes(c) },
+      style: {},
+      attrs,
+      children: [],
+      parentElement: null,
+      textContent: '',
+      get firstElementChild() {
+        return el.children[0] || null;
+      },
+      get nextElementSibling() {
+        if (!el.parentElement) return null;
+        const idx = el.parentElement.children.indexOf(el);
+        return idx >= 0 ? el.parentElement.children[idx + 1] || null : null;
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      hasAttribute(k) {
+        return attrs.has(k);
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      appendChild(c) {
+        if (c.parentElement) {
+          const idx = c.parentElement.children.indexOf(c);
+          if (idx >= 0) c.parentElement.children.splice(idx, 1);
+        }
+        c.parentElement = el;
+        el.children.push(c);
+        return c;
+      },
+      insertBefore(c, ref) {
+        if (c.parentElement) {
+          const idx = c.parentElement.children.indexOf(c);
+          if (idx >= 0) c.parentElement.children.splice(idx, 1);
+        }
+        c.parentElement = el;
+        const refIdx = ref ? el.children.indexOf(ref) : -1;
+        if (refIdx >= 0) el.children.splice(refIdx, 0, c);
+        else el.children.push(c);
+        return c;
+      },
+      replaceChildren() {
+        for (const c of el.children) c.parentElement = null;
+        el.children = [];
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      closest: () => null,
+      getBoundingClientRect: () => ({ width: 220, height: 32, left: 0, top: 0, right: 220, bottom: 32 }),
+      remove() {
+        if (el.parentElement) {
+          const idx = el.parentElement.children.indexOf(el);
+          if (idx >= 0) el.parentElement.children.splice(idx, 1);
+          el.parentElement = null;
+        }
+      },
+    };
+    return el;
+  };
+
+  const docEl = makeDomEl('html');
+  const bodyEl = makeDomEl('body');
+  const sidebarCol = makeDomEl('div', 'flex flex-col');
+  const horizontalRow = makeDomEl('div', 'flex items-center min-w-0');
+  const settingsBtn = makeDomEl('button');
+  settingsBtn.setAttribute('data-testid', 'settings-button');
+  horizontalRow.appendChild(settingsBtn);
+  sidebarCol.appendChild(horizontalRow);
+  bodyEl.appendChild(sidebarCol);
+
+  const findById = (node, id) => {
+    if (!node) return null;
+    if (node.id === id) return node;
+    for (const c of node.children || []) {
+      const hit = findById(c, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  const storageMap = new Map();
+  const doc = {
+    hidden: false,
+    visibilityState: 'visible',
+    cookie: '',
+    documentElement: docEl,
+    body: bodyEl,
+    getElementById: (id) => findById(bodyEl, id),
+    querySelector: (sel) => (sel === '[data-testid="settings-button"]' ? settingsBtn : null),
+    querySelectorAll: () => [],
+    createElement: (tag) => makeDomEl(tag),
+    createElementNS: (_ns, tag) => makeDomEl(tag),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    WeakSet,
+    Map,
+    Set,
+    Element: class Element {},
+    performance: { now: () => Date.now() },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    document: doc,
+    window: null,
+  };
+  sandbox.window = {
+    location: { protocol: 'https:', origin: 'https://127.0.0.1:55049' },
+    innerWidth: 1280,
+    innerHeight: 800,
+    getComputedStyle: (el) =>
+      el === horizontalRow
+        ? { display: 'flex', flexDirection: 'row' }
+        : el === sidebarCol
+          ? { display: 'flex', flexDirection: 'column' }
+          : { display: 'block', flexDirection: '' },
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => storageMap.set(k, String(v)),
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  sandbox.window.top = sandbox.window;
+
+  const cleanups = [];
+  const ctx = {
+    config: { enabled: true },
+    modules: { metrics: false, quotaBar: true, tokenAnalytics: true },
+    onCleanup: (fn) => cleanups.push(fn),
+  };
+  vm.runInNewContext(`(function(ctx, boot) {\n${src}\n})`, sandbox)(ctx, ctx);
+
+  const wrap = findById(bodyEl, 'ag-sidebar-quota-wrap');
+  assert.ok(wrap, 'sidebar quota wrap should be mounted');
+  assert.equal(wrap.parentElement, sidebarCol, 'wrap must mount inside vertical flex-col container');
+  assert.equal(wrap.nextElementSibling, horizontalRow, 'wrap must precede horizontal settings row');
+  assert.equal(horizontalRow.children.includes(wrap), false, 'wrap must not mount inside horizontal row');
+
+  for (const fn of cleanups) fn();
+});
+
+test('cardFade logic, 6-field cookie, v6.3.10 legacy migration, conditional settings row, and CSS rules', () => {
+  const h = loadLogicHelpers();
+
+  assert.equal(h.normalizeQuotaBarCardFadeValue(undefined), true);
+  assert.equal(h.normalizeQuotaBarCardFadeValue(null), true);
+  assert.equal(h.normalizeQuotaBarCardFadeValue(true), true);
+  assert.equal(h.normalizeQuotaBarCardFadeValue('1'), true);
+  assert.equal(h.normalizeQuotaBarCardFadeValue(false), false);
+  assert.equal(h.normalizeQuotaBarCardFadeValue('0'), false);
+  assert.equal(h.normalizeQuotaBarCardFadeValue('off'), false);
+
+  // 6-field cookie round-trip when cardFade=false
+  const encodedFadeOff = h.encodePrefsCookieValue(
+    { style: 'ring', click: 'popover', reset5h: true, upstreamSkin: true, cardFade: false },
+    1764000321,
+  );
+  assert.equal(encodedFadeOff, 'ring|popover|1|1764000321|1|0');
+  assert.deepEqual(h.parsePrefsCookieString(`ag_local_qb_prefs=${encodedFadeOff}`), {
+    style: 'ring',
+    click: 'popover',
+    reset5h: true,
+    upstreamSkin: true,
+    cardFade: false,
+    updatedAt: 1764000321,
+  });
+
+  const mergedFade = h.mergeStoredPrefs(
+    { style: 'bar', click: 'popover', reset5h: false, upstreamSkin: true, cardFade: true, updatedAt: 1764000100 },
+    { style: 'bar', click: 'popover', reset5h: false, upstreamSkin: true, cardFade: false, updatedAt: 1764000200 },
+    { style: 'bar', click: 'popover', reset5h: false, upstreamSkin: false, cardFade: true },
+  );
+  assert.equal(mergedFade.source, 'cookie');
+  assert.equal(mergedFade.prefs.cardFade, false);
+
+  // CSS check
+  const css = readFileSync(CSS_PATH, 'utf8');
+  checkCssBraces(css);
+  assert.ok(css.includes('data-ag-qb-fade-switch="1"'), 'quota-bar.css should style cardFade switch');
+
+  // VM session: v6.3.10 5-field legacy ag_qb_prefs migration + conditional cardFade settings row
+  const src = readFileSync(JS_PATH, 'utf8');
+  const makeDomEl = (tag = 'div', className = '') => {
+    const attrs = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      id: '',
+      className,
+      classList: { contains: (c) => el.className.split(/\s+/).includes(c) },
+      style: {},
+      attrs,
+      children: [],
+      parentElement: null,
+      listeners: new Map(),
+      textContent: '',
+      get firstElementChild() {
+        return el.children[0] || null;
+      },
+      get nextElementSibling() {
+        if (!el.parentElement) return null;
+        const idx = el.parentElement.children.indexOf(el);
+        return idx >= 0 ? el.parentElement.children[idx + 1] || null : null;
+      },
+      get nextSibling() {
+        return el.nextElementSibling;
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      hasAttribute(k) {
+        return attrs.has(k);
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      appendChild(c) {
+        if (c.parentElement) {
+          const idx = c.parentElement.children.indexOf(c);
+          if (idx >= 0) c.parentElement.children.splice(idx, 1);
+        }
+        c.parentElement = el;
+        el.children.push(c);
+        return c;
+      },
+      insertBefore(c, ref) {
+        if (c.parentElement) {
+          const idx = c.parentElement.children.indexOf(c);
+          if (idx >= 0) c.parentElement.children.splice(idx, 1);
+        }
+        c.parentElement = el;
+        const refIdx = ref ? el.children.indexOf(ref) : -1;
+        if (refIdx >= 0) el.children.splice(refIdx, 0, c);
+        else el.children.push(c);
+        return c;
+      },
+      replaceChildren() {
+        for (const c of el.children) c.parentElement = null;
+        el.children = [];
+      },
+      addEventListener(type, fn) {
+        if (!el.listeners.has(type)) el.listeners.set(type, []);
+        el.listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      closest(sel) {
+        if (sel === '.agy-card > div') {
+          let cur = el;
+          while (cur) {
+            if (cur.parentElement && cur.parentElement.classList.contains('agy-card')) return cur;
+            cur = cur.parentElement;
+          }
+        }
+        return null;
+      },
+      querySelector(sel) {
+        return el.querySelectorAll(sel)[0] || null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const matchSingle = (node, s) => {
+          const mAttr = s.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+          if (mAttr) {
+            const v = node.getAttribute(mAttr[1]);
+            return mAttr[2] !== undefined ? v === mAttr[2] : v !== null;
+          }
+          if (s === 'button') return node.tagName === 'BUTTON';
+          if (s === 'button[data-ag-native-theme-slot="light"]') {
+            return node.tagName === 'BUTTON' && node.getAttribute('data-ag-native-theme-slot') === 'light';
+          }
+          if (s === '[data-slot="toggle-group"][data-ag-theme-toggle-group="1"]') {
+            return (
+              node.getAttribute('data-slot') === 'toggle-group' &&
+              node.getAttribute('data-ag-theme-toggle-group') === '1'
+            );
+          }
+          if (s === '[data-testid="settings-button"]') {
+            return node.getAttribute('data-testid') === 'settings-button';
+          }
+          return false;
+        };
+        const parts = String(sel).split(',').map((x) => x.trim()).filter(Boolean);
+        const walk = (node) => {
+          for (const c of node.children || []) {
+            if (parts.some((p) => matchSingle(c, p))) out.push(c);
+            walk(c);
+          }
+        };
+        walk(el);
+        return out;
+      },
+      getBoundingClientRect: () => ({ width: 220, height: 32, left: 0, top: 0, right: 220, bottom: 32 }),
+      remove() {
+        if (el.parentElement) {
+          const idx = el.parentElement.children.indexOf(el);
+          if (idx >= 0) el.parentElement.children.splice(idx, 1);
+          el.parentElement = null;
+        }
+      },
+    };
+    return el;
+  };
+
+  const docEl = makeDomEl('html');
+  const bodyEl = makeDomEl('body');
+  const sidebarCol = makeDomEl('div', 'flex flex-col');
+  const settingsBtn = makeDomEl('button');
+  settingsBtn.setAttribute('data-testid', 'settings-button');
+  sidebarCol.appendChild(settingsBtn);
+  bodyEl.appendChild(sidebarCol);
+
+  const qbCard = makeDomEl('div', 'agy-card');
+  const qbThemeRow = makeDomEl('div', 'py-2 px-3');
+  const themeGroup = makeDomEl('div');
+  themeGroup.setAttribute('data-slot', 'toggle-group');
+  themeGroup.setAttribute('data-ag-theme-toggle-group', '1');
+  const lightBtn = makeDomEl('button');
+  lightBtn.setAttribute('data-ag-native-theme-slot', 'light');
+  themeGroup.appendChild(lightBtn);
+  qbThemeRow.appendChild(themeGroup);
+  qbCard.appendChild(qbThemeRow);
+  bodyEl.appendChild(qbCard);
+
+  const findById = (node, id) => {
+    if (!node) return null;
+    if (node.id === id) return node;
+    for (const c of node.children || []) {
+      const hit = findById(c, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  const storageMap = new Map();
+  const cookieJar = new Map([['ag_qb_prefs', 'bar|refresh|0|1764000500|1']]);
+  const doc = {
+    hidden: false,
+    visibilityState: 'visible',
+    documentElement: docEl,
+    body: bodyEl,
+    getElementById: (id) => findById(bodyEl, id),
+    querySelector: (sel) => bodyEl.querySelector(sel),
+    querySelectorAll: (sel) => bodyEl.querySelectorAll(sel),
+    createElement: (tag) => makeDomEl(tag),
+    createElementNS: (_ns, tag) => makeDomEl(tag),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  Object.defineProperty(doc, 'cookie', {
+    get() {
+      return Array.from(cookieJar.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+    },
+    set(raw) {
+      const first = String(raw || '').split(';')[0] || '';
+      const eq = first.indexOf('=');
+      if (eq > 0) cookieJar.set(first.slice(0, eq).trim(), first.slice(eq + 1).trim());
+    },
+  });
+
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    WeakSet,
+    Map,
+    Set,
+    Element: class Element {},
+    performance: { now: () => Date.now() },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    document: doc,
+    window: null,
+  };
+  sandbox.window = {
+    location: { protocol: 'https:', origin: 'https://127.0.0.1:55050' },
+    innerWidth: 1280,
+    innerHeight: 800,
+    __ag_boot_quota_bar_fn: () => {},
+    __ag_quota_bar_click: 'refresh',
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => storageMap.set(k, String(v)),
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  sandbox.window.top = sandbox.window;
+
+  const cleanups = [];
+  const ctx = {
+    config: { enabled: true },
+    modules: { metrics: false, quotaBar: true, tokenAnalytics: true },
+    onCleanup: (fn) => cleanups.push(fn),
+  };
+  vm.runInNewContext(`(function(ctx, boot) {\n${src}\n})`, sandbox)(ctx, ctx);
+
+  // 1) Migration from upstream v6.3.10 5-field ag_qb_prefs must NOT misinterpret field[4] as upstreamSkin
+  assert.equal(sandbox.window.__ag_quota_bar_upstream_skin, false);
+  assert.equal(sandbox.window.__ag_quota_bar_card_fade, true);
+  assert.equal(sandbox.window.__ag_quota_bar_click, 'popover');
+
+  const wrap = findById(bodyEl, 'ag-sidebar-quota-wrap');
+  const btn = findById(bodyEl, 'ag-sidebar-quota-btn');
+  assert.equal(wrap.getAttribute('data-ui-skin'), 'local');
+  assert.equal(wrap.getAttribute('data-card-fade'), '0');
+  assert.equal(btn.getAttribute('data-card-fade'), '0');
+  assert.equal(qbCard.querySelector('[data-ag-quota-fade-row="1"]'), null, 'cardFade row hidden when upstreamSkin=false');
+
+  // 2) Enable upstreamSkin -> cardFade row appears immediately & data-card-fade becomes "1"
+  sandbox.window.__ag_set_quota_prefs_fn({ upstreamSkin: true }, true);
+  assert.equal(wrap.getAttribute('data-ui-skin'), 'upstream');
+  assert.equal(wrap.getAttribute('data-card-fade'), '1');
+  assert.equal(btn.getAttribute('data-card-fade'), '1');
+  const fadeRow = qbCard.querySelector('[data-ag-quota-fade-row="1"]');
+  assert.ok(fadeRow, 'cardFade row must appear when upstreamSkin=true');
+  const fadeSwitch = fadeRow.querySelector('[data-ag-qb-fade-switch="1"]');
+  assert.equal(fadeSwitch.getAttribute('aria-checked'), 'true');
+
+  // 3) Toggle cardFade off -> data-card-fade becomes "0" and persists 6-field cookie
+  sandbox.window.__ag_set_quota_prefs_fn({ cardFade: false }, true);
+  assert.equal(wrap.getAttribute('data-card-fade'), '0');
+  assert.equal(btn.getAttribute('data-card-fade'), '0');
+  assert.equal(fadeSwitch.getAttribute('aria-checked'), 'false');
+  assert.ok((cookieJar.get('ag_local_qb_prefs') || '').endsWith('|1|0'));
+
+  // 4) Turn upstreamSkin back off -> cardFade row is removed
+  sandbox.window.__ag_set_quota_prefs_fn({ upstreamSkin: false }, true);
+  assert.equal(qbCard.querySelector('[data-ag-quota-fade-row="1"]'), null, 'cardFade row must hide when upstreamSkin=false');
+  assert.equal(wrap.getAttribute('data-card-fade'), '0');
+
+  for (const fn of cleanups) fn();
 });

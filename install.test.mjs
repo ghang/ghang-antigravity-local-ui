@@ -213,3 +213,24 @@ test('parseArgs parses modular CLI commands and flags', () => {
   assert.equal(a4.cmd, 'list');
   assert.equal(a4.flags.json, true);
 });
+
+test('installPlugin reports quotaBarDisabled accurately when user config omits or disables modules.quotaBar', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ag-local-ui-qb-flag-'));
+  try {
+    const cfgPath = join(dir, 'config.json');
+
+    writeFileSync(cfgPath, JSON.stringify({ enabled: true, modules: { customCss: true, customJs: true } }), 'utf8');
+    const omitted = installPlugin({ targetDir: dir, modules: ['quota-bar-pro'] });
+    assert.equal(omitted.quotaBarDisabled, true);
+
+    writeFileSync(cfgPath, JSON.stringify({ enabled: true, modules: { quotaBar: false } }), 'utf8');
+    const disabled = installPlugin({ targetDir: dir, modules: ['quota-bar-pro'] });
+    assert.equal(disabled.quotaBarDisabled, true);
+
+    writeFileSync(cfgPath, JSON.stringify({ enabled: true, modules: { quotaBar: true } }), 'utf8');
+    const enabled = installPlugin({ targetDir: dir, modules: ['quota-bar-pro'] });
+    assert.equal(enabled.quotaBarDisabled, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
