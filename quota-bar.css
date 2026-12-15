@@ -405,8 +405,9 @@ html[data-ag-preset="native"]:not([data-ag-theme-mode="dark"]) body:not(.dark) {
 }
 
 /* Compact minimalist single-row style (Codex-like, aligned with Settings row) */
+/* Keep 2px top / 4px bottom breathing margin so hover/focus never collides with Settings button */
 #ag-sidebar-quota-wrap[data-style-mode="compact"]:not([data-compact="1"]) {
-  margin: 0 !important;
+  margin: 2px 0 4px 0 !important;
 }
 
 #ag-sidebar-quota-wrap:not([data-compact="1"]) #ag-sidebar-quota-btn[data-style="compact"] {

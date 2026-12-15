@@ -514,6 +514,12 @@ test('compact style: normalization preserves default bar, supports compact, and 
   ]) {
     assert.ok(css.includes(needle), `Expected compact CSS token/selector: ${needle}`);
   }
+  const compactWrapRuleMatch = css.match(
+    /#ag-sidebar-quota-wrap\[data-style-mode="compact"\]:not\(\[data-compact="1"\]\)\s*\{([^}]*)\}/,
+  );
+  assert.ok(compactWrapRuleMatch, 'Expected expanded compact wrap CSS rule');
+  assert.match(compactWrapRuleMatch[1], /margin:\s*2px 0 4px 0 !important;/);
+  assert.doesNotMatch(compactWrapRuleMatch[1], /margin:\s*0 !important;/);
 
   const js = readFileSync(JS_PATH, 'utf8');
   assert.match(js, /styleCompact:\s*'极简'/);
