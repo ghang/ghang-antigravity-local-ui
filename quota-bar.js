@@ -13,7 +13,7 @@
  */
 ((ctx) => {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  if (window.top !== window) return;
+  if (window.top !== window && !ctx?.allowSubframe) return;
   if (window.location && String(window.location.protocol || '').startsWith('plugin:')) return;
   if (ctx?.config?.enabled === false) return;
   if (ctx?.modules?.quotaBar === false) return;
