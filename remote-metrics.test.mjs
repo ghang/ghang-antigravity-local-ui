@@ -29,6 +29,7 @@ function loadLogicHelpers() {
       fmtTok,
       fmtNum,
       formatContextCeiling,
+      extractConvTokensFromBreakdown,
       parseGeneratorMetadataItem,
       classifyStep,
       createStepTurnState,
@@ -396,4 +397,113 @@ test('installPlugin bundles remote-metrics.js and uninstallPlugin removes it cle
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('ctx.allowSubframe allows booting in iframe, tokenBreakdown parses convCtx, and stats exposes structured fields', () => {
+  const h = loadLogicHelpers();
+  assert.equal(
+    h.extractConvTokensFromBreakdown({
+      groups: [
+        { name: 'System Prompt', type: 1, tokenCount: 25000 },
+        { name: 'Conversation', type: 7, tokenCount: 95000 },
+      ],
+    }),
+    95000,
+  );
+  assert.equal(
+    h.extractConvTokensFromBreakdown({
+      groups: [{ name: 'System Prompt', type: 1, unknownField: 123 }],
+    }),
+    null,
+  );
+
+  const inc = h.createGenIncState();
+  h.mergeGenMetadataDelta(
+    inc,
+    [
+      {
+        metadata: {
+          case: 'chatModel',
+          value: {
+            usage: {
+              inputTokens: 3000n,
+              outputTokens: 600n,
+              thinkingOutputTokens: 200n,
+              responseOutputTokens: 400n,
+              cacheReadTokens: 130000n,
+            },
+            chatStartMetadata: {
+              contextWindowMetadata: {
+                estimatedTokensUsed: 140000,
+                maxContextTokens: 512000,
+                tokenBreakdown: {
+                  groups: [
+                    { name: 'System Prompt', type: 1, tokenCount: 38000 },
+                    { name: 'Conversation', type: 7, tokenCount: 102000 },
+                  ],
+                },
+              },
+            },
+            timeToFirstToken: { seconds: 2n, nanos: 0 },
+            streamingDuration: { seconds: 3n, nanos: 0 },
+          },
+        },
+      },
+    ],
+    0,
+  );
+  const payload = h.buildMetricsPayload({
+    cascadeId: '9d105aba-b929-4523-a341-96e2ef55a3aa',
+    inc,
+    userStepsCount: 2,
+    isSubagentWakeTurns: false,
+    rawTurnSteps: 1,
+    config: { metricsMode: 'compact' },
+    isEnMetrics: false,
+    stepCount: 4,
+  });
+  assert.ok(payload.stats);
+  assert.equal(payload.stats.hasBreakdown, true);
+  assert.equal(payload.stats.ctxRatioStr, '133/512k');
+  assert.ok(payload.stats.instrTok > 0 && payload.stats.convTok > 0);
+  assert.equal(payload.stats.instrTok + payload.stats.convTok, payload.stats.ctxTokens);
+
+  const src = readFileSync(JS_PATH, 'utf8');
+  const cleanups = [];
+  const noopDoc = {
+    hidden: false,
+    getElementById: () => null,
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const winSubframe = {
+    location: { protocol: 'https:' },
+    top: { other: true },
+    __ag_render_metrics: () => {},
+  };
+  const compiled = vm.runInNewContext(`(function(ctx, boot) {\n${src}\n})`, {
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    WeakSet,
+    Map,
+    Set,
+    performance: { now: () => Date.now() },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    document: noopDoc,
+    window: winSubframe,
+  });
+  compiled({ allowSubframe: true, config: { enabled: true }, modules: { metrics: true }, onCleanup: (fn) => cleanups.push(fn) });
+  assert.equal(winSubframe.__ag_render_metrics.__agRemoteMetricsWrapper, true);
+  cleanups.forEach((fn) => fn());
 });

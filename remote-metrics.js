@@ -13,7 +13,7 @@
  */
 ((ctx) => {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  if (window.top !== window) return;
+  if (window.top !== window && !ctx?.allowSubframe) return;
   if (window.location && String(window.location.protocol || '').startsWith('plugin:')) return;
   if (ctx?.config?.enabled === false) return;
   if (ctx?.modules?.metrics === false) return;
@@ -67,6 +67,33 @@
     return `${Math.round(tokens / 1000)}k`;
   }
 
+  function extractConvTokensFromBreakdown(tb) {
+    const groups = Array.isArray(tb?.groups) ? tb.groups : null;
+    if (!groups || groups.length === 0) return null;
+    let totalConv = 0;
+    let anyMatchedKey = false;
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      if (!g || typeof g !== 'object') continue;
+      const tokRaw =
+        g.tokenCount ??
+        g.tokens ??
+        g.totalTokens ??
+        g.estimatedTokens ??
+        g.estimatedTokensUsed ??
+        g.count ??
+        g.numTokens;
+      if (tokRaw !== undefined && tokRaw !== null) {
+        anyMatchedKey = true;
+      }
+      if (toNum(g.type) === 7) {
+        const t = toNum(tokRaw);
+        if (t > 0) totalConv += t;
+      }
+    }
+    return anyMatchedKey ? totalConv : null;
+  }
+
   function parseGeneratorMetadataItem(entry, idx) {
     if (!entry || typeof entry !== 'object') return null;
     let chat = null;
@@ -93,6 +120,7 @@
     const thinkTok = toNum(usage.thinkingOutputTokens);
     const respTok = toNum(usage.responseOutputTokens);
     const estCtx = toNum(ctxWin.estimatedTokensUsed);
+    const convCtx = extractConvTokensFromBreakdown(ctxWin.tokenBreakdown);
     const maxCtx = toNum(ctxWin.maxContextTokens);
     const slug = String(chat.responseModel || chat.modelSlug || '');
     const hasThinkField =
@@ -111,6 +139,7 @@
       cacheRead,
       ctx: inTok + cacheRead,
       estCtx,
+      convCtx,
       maxCtx,
       thinkTok,
       respTok,
@@ -330,6 +359,40 @@
         : 'turns';
     const turnsUnitZh = isSubagentWakeTurns ? '次唤醒' : '轮提问';
 
+    const clampedPct = Math.max(0, Math.min(100, ctxPct));
+    const resolveCacheTier = (rateVal) =>
+      rateVal >= 95 ? 'good' : rateVal >= 90 ? 'fair' : rateVal >= 50 ? 'low' : 'bad';
+    const lastCacheTier = resolveCacheTier(Number(lastCacheRate) || 0);
+    const sessionCacheTier = resolveCacheTier(Number(sessionCacheRate) || 0);
+    const ctxVolTier = last.ctx > 400000 ? 'bad' : last.ctx >= 200000 ? 'fair' : 'good';
+
+    const turnDisplayNum = userStepsCount > 0 ? userStepsCount : last.idx + 1;
+    const effectiveTurnSteps = turnSteps > 0 ? turnSteps : 1;
+    const effectiveTurnDur = turnSteps > 0 ? turnDur : last.totDur;
+    const turnDurStr =
+      effectiveTurnDur >= 10 ? `${Math.round(effectiveTurnDur)}s` : `${effectiveTurnDur.toFixed(1)}s`;
+
+    const effectiveTurnIn = turnSteps > 0 ? turnIn : last.inTok;
+    const effectiveTurnOut = turnSteps > 0 ? turnOut : last.outTok;
+    const effectiveTurnThink = turnSteps > 0 ? turnThink : last.thinkTok;
+    const effectiveTurnResp = turnSteps > 0 ? turnResp : last.respTok;
+    const effectiveThinkUnreported = turnSteps > 0 ? turnAllThinkUnreported : Boolean(last.thinkUnreported);
+    const splitSum = (effectiveTurnThink || 0) + (effectiveTurnResp || 0);
+    const thinkRatioPct = splitSum > 0 ? Math.round(((effectiveTurnThink || 0) / splitSum) * 100) : 0;
+    const respRatioPct = 100 - thinkRatioPct;
+
+    const hasBreakdown = typeof last.convCtx === 'number' && last.estCtx > 0;
+    const rawInstrEst = hasBreakdown ? Math.max(0, last.estCtx - Math.min(last.convCtx, last.estCtx)) : 0;
+    const instrTok = hasBreakdown ? Math.min(last.ctx, Math.round(last.ctx * (rawInstrEst / last.estCtx))) : 0;
+    const convTok = hasBreakdown ? Math.max(0, last.ctx - instrTok) : last.ctx;
+    const instrBarPct = contextLimitTokens > 0 ? Math.min(100, (instrTok / contextLimitTokens) * 100) : 0;
+    const convBarPct = contextLimitTokens > 0 ? Math.min(100 - instrBarPct, (convTok / contextLimitTokens) * 100) : 0;
+    const usedTokStr = fmtTok(last.ctx);
+    const ctxRatioStr =
+      usedTokStr.endsWith('k') && limitStr.endsWith('k')
+        ? `${usedTokStr.slice(0, -1)}/${limitStr}`
+        : `${usedTokStr}/${limitStr}`;
+
     let inlineHtml = '';
     let tooltipHtml = '';
 
@@ -396,7 +459,6 @@
             outputRowHtml
           ].join('');
     } else {
-      const clampedPct = Math.max(0, Math.min(100, ctxPct));
       const ringVisualPct = last.ctx > 0 && clampedPct < 5 ? 5 : clampedPct;
       const ringCircum = 36.44;
       const ringOffset = (ringCircum * (1 - ringVisualPct / 100)).toFixed(2);
@@ -408,27 +470,6 @@
         `<span class="ag-sep">·</span>`,
         `<span>${useStream ? 'TTFT' : 'Hold'} ${last.ttft.toFixed(1)}s</span>`
       ].join('');
-
-      const turnDisplayNum = userStepsCount > 0 ? userStepsCount : last.idx + 1;
-      const effectiveTurnSteps = turnSteps > 0 ? turnSteps : 1;
-      const effectiveTurnDur = turnSteps > 0 ? turnDur : last.totDur;
-      const turnDurStr =
-        effectiveTurnDur >= 10 ? `${Math.round(effectiveTurnDur)}s` : `${effectiveTurnDur.toFixed(1)}s`;
-
-      const effectiveTurnIn = turnSteps > 0 ? turnIn : last.inTok;
-      const effectiveTurnOut = turnSteps > 0 ? turnOut : last.outTok;
-      const effectiveTurnThink = turnSteps > 0 ? turnThink : last.thinkTok;
-      const effectiveTurnResp = turnSteps > 0 ? turnResp : last.respTok;
-      const effectiveThinkUnreported = turnSteps > 0 ? turnAllThinkUnreported : Boolean(last.thinkUnreported);
-      const splitSum = (effectiveTurnThink || 0) + (effectiveTurnResp || 0);
-      const thinkRatioPct = splitSum > 0 ? Math.round(((effectiveTurnThink || 0) / splitSum) * 100) : 0;
-      const respRatioPct = 100 - thinkRatioPct;
-
-      const resolveCacheTier = (rateVal) =>
-        rateVal >= 95 ? 'good' : rateVal >= 90 ? 'fair' : rateVal >= 50 ? 'low' : 'bad';
-      const lastCacheTier = resolveCacheTier(Number(lastCacheRate) || 0);
-      const sessionCacheTier = resolveCacheTier(Number(sessionCacheRate) || 0);
-      const ctxVolTier = last.ctx > 400000 ? 'bad' : last.ctx >= 200000 ? 'fair' : 'good';
 
       const compactSplitRowEn = effectiveThinkUnreported
         ? `<div class="ag-tt-row ag-tt-row-merged"><span class="ag-tt-lbl">Output</span><span class="ag-tt-val">${fmtTok(effectiveTurnOut)} <span class="ag-tt-lbl">(Think+Resp merged)</span></span></div>`
@@ -470,7 +511,52 @@
       uncBackoffActive: false,
       __agRemoteFallback: true,
       inlineHtml,
-      tooltipHtml
+      tooltipHtml,
+      stats: {
+        isEn: Boolean(isEnMetrics),
+        displayTps: Math.round(displayTps),
+        useStream,
+        rawStreamTps,
+        e2eTps,
+        ttftSec: last.ttft,
+        streamSec: last.stream,
+        totDurSec: last.totDur,
+        ctxTokens: last.ctx,
+        ctxStr: usedTokStr,
+        ctxRatioStr,
+        limitTokens: contextLimitTokens,
+        limitStr,
+        ctxPct,
+        clampedPct,
+        ctxClass,
+        ctxVolTier,
+        hasBreakdown,
+        instrTok,
+        instrStr: fmtTok(instrTok),
+        convTok,
+        convStr: fmtTok(convTok),
+        freeTok: remainCtx,
+        freeStr: fmtTok(remainCtx),
+        instrBarPct,
+        convBarPct,
+        turnDisplayNum,
+        effectiveTurnSteps,
+        turnDurStr,
+        userStepsCount,
+        validCalls: valid.length,
+        isSubagentWakeTurns: Boolean(isSubagentWakeTurns),
+        effectiveTurnIn,
+        effectiveTurnInStr: fmtTok(effectiveTurnIn),
+        effectiveTurnOut,
+        effectiveTurnOutStr: fmtTok(effectiveTurnOut),
+        lastCacheRate,
+        lastCacheTier,
+        sessionCacheRate,
+        sessionCacheTier,
+        thinkUnreported: effectiveThinkUnreported,
+        thinkRatioPct,
+        respRatioPct
+      }
     };
   }
   /* REMOTE_METRICS_LOGIC_END */
