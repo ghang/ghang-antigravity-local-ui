@@ -8,6 +8,16 @@
 
 ---
 
+## v1.0.0 升级背景与重构目的
+
+升级到 `v1.0.0`，核心是为了解决三个演进问题：
+
+1. **适应 Antigravity `2.43+` 官方中文与船板 `v6.4.0` 新阶段**：官方客户端已原生内置 `chrome.i18n`（`7,577` 条 `zh-CN` 词条），上游 `chuanban-antigravity-theme-patch v6.4.0` 也已自动休眠 DOM 汉化观察器并退役重复的宿主主题插件。自研套件的重心随之从“补齐汉化”彻底转向**排版美化、高频态势感知与跨端体验一致**；本版同步完成官方中文语言识别、`Usage` 页拆分跳转、`__ag_open_token_analytics_sidecar` 联动及网页端官方中文自动休眠适配。
+2. **桌面增强与网页版扩展统一收口为单一真源**：此前个人字体栈、分账户等效额度详卡与网页版 Chrome 扩展分散在私有目录与公共仓之间，既增加同步成本，也让外部用户难以复用。`v1.0.0` 将 **`codex-fonts`、`quota-estimates` 与 `web-theme-extension/` 全部收编进本仓库**，实现“一份源码同时覆盖桌面 App、Remote SSH 与网页端”。
+3. **坚持零侵入与显式 Opt-in 边界**：默认安装依然只装零冲突的 `remote-metrics`；其余 3 个桌面模块均为按需选用（其中 `quota-estimates` 在未接入本地账本后端且无预置数据时自动静默，零干扰）；`web-theme-extension/` 不内置或再分发上游产物，外部用户通过 `--chuanban-dir` 按需引用上游 MIT 主题资产即可独立构建。
+
+---
+
 ## 与主仓内置能力的定位分工
 
 | 能力 / 模块 | 所属位置 | 默认状态 | 说明 |
@@ -93,7 +103,7 @@ node web-theme-extension/build.mjs --chuanban-dir /tmp/chuanban-theme
 ## 环境要求
 
 - macOS / Windows / Linux 下的 Antigravity 客户端
-- 已安装 [chuanban-antigravity-theme-patch](https://github.com/Anarcadia/chuanban-antigravity-theme-patch)（推荐 `>= 6.3.2`；若为 `6.0.0–6.3.1` 老版本仍可使用 `--with-quota-pro` 安装完整配额卡片；若为 `>= 6.3.7` 且使用 `quota-bar-pro`，需在设置页开启配额监控或在 `user/config.json` 设置 `modules.quotaBar: true`）
+- 已安装 [chuanban-antigravity-theme-patch](https://github.com/Anarcadia/chuanban-antigravity-theme-patch)（推荐 `>= 6.4.0`，配合 Antigravity `2.43+` 官方原生中文自动休眠 DOM 汉化；若为 `6.0.0–6.3.1` 老版本仍可使用 `--with-quota-pro` 安装完整配额卡片；若为 `>= 6.3.7` 且使用 `quota-bar-pro`，需在设置页开启配额监控或在 `user/config.json` 设置 `modules.quotaBar: true`）
 
 ---
 
@@ -107,7 +117,9 @@ node install.mjs install
 
 # 同时启用自动轮询强化版配额卡（接管主仓内置卡片）
 node install.mjs install --with-quota-pro
-# 或指定全量 / 自定义模块列表：
+# 按需选用其他模块（纯 CSS 字体栈 / 进阶等效额度估算）或全量安装：
+node install.mjs install --modules remote-metrics,codex-fonts
+node install.mjs install --modules quota-bar-pro,quota-estimates
 node install.mjs install --all
 node install.mjs install --modules remote-metrics,quota-bar-pro
 ```

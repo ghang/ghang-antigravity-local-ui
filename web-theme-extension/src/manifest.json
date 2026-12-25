@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Antigravity Web Theme & i18n",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "为 antigravity.google.com 网页版及远程页面提供暖纸主题预设、Codex 字体栈、中文汉化、模型配额条与对话指标胶囊",
   "permissions": [
     "storage"

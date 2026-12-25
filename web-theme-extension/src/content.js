@@ -701,7 +701,7 @@
       quotaMounted: Boolean(document.getElementById('ag-sidebar-quota-wrap')),
       metricsMounted: Boolean(document.querySelector('[data-ag-metrics-pill="1"]')),
       dictSize,
-      version: (assets.meta && assets.meta.extensionVersion) || '0.3.0'
+      version: (assets.meta && assets.meta.extensionVersion) || '1.0.0'
     };
   }
 

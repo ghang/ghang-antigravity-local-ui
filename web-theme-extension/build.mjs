@@ -499,7 +499,7 @@ export function buildWebExtension(options = {}) {
       darkPreset: userConfig.darkPreset || 'claude-warm'
     },
     meta: {
-      extensionVersion: manifest.version || '0.3.0',
+      extensionVersion: manifest.version || '1.0.0',
       themeVersion: themesBundle.pluginVersion || 'unknown',
       dictCount: Object.keys(i18nDict).length,
       themeCount: Array.isArray(themesBundle.themes) ? themesBundle.themes.length : 0,
