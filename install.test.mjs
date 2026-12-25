@@ -248,9 +248,17 @@ test('quota-estimates installs both JS and CSS blocks idempotently and uninstall
 
 test('normalizeModules validates module names and handles aliases/all/errors', () => {
   assert.deepEqual(normalizeModules(undefined), ['remote-metrics']);
-  assert.deepEqual(normalizeModules('all'), ['remote-metrics', 'quota-bar-pro', 'codex-fonts', 'quota-estimates']);
+  assert.deepEqual(normalizeModules('all'), [
+    'remote-metrics',
+    'quota-bar-pro',
+    'codex-fonts',
+    'quota-estimates',
+    'zh-polish',
+  ]);
   assert.deepEqual(normalizeModules('quota-bar,remote-metrics'), ['remote-metrics', 'quota-bar-pro']);
   assert.deepEqual(normalizeModules('fonts,estimates'), ['codex-fonts', 'quota-estimates']);
+  assert.deepEqual(normalizeModules('zh'), ['zh-polish']);
+  assert.deepEqual(normalizeModules('orchestrator'), ['zh-polish']);
   assert.throws(() => normalizeModules('unknown-mod'), /Unknown module/);
   assert.throws(() => normalizeModules(''), /No modules specified/);
   assert.throws(() => normalizeModules([]), /No modules specified/);

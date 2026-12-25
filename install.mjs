@@ -63,6 +63,17 @@ export const MODULE_SPECS = {
     summary:
       'Per-account equivalent token budget estimates popover for quota-bar-pro (opt-in; requires local ledger/daemon sync)',
   },
+  'zh-polish': {
+    id: 'zh-polish',
+    default: false,
+    aliases: ['zh', 'orchestrator'],
+    jsFile: 'zh-polish.js',
+    cssFile: null,
+    markerStart: '/* __AG_PLUGIN_ZH_POLISH_START__ */',
+    markerEnd: '/* __AG_PLUGIN_ZH_POLISH_END__ */',
+    summary:
+      'Targeted native Chinese UI polish (e.g. Orchestrator -> 编排器 in model selector/menus; opt-in, zero MutationObserver)',
+  },
 };
 
 export const ALL_MODULES = Object.keys(MODULE_SPECS);
@@ -441,6 +452,7 @@ Modules:
   quota-bar-pro    (opt-in)  ${MODULE_SPECS['quota-bar-pro'].summary}
   codex-fonts      (opt-in)  ${MODULE_SPECS['codex-fonts'].summary}
   quota-estimates  (opt-in)  ${MODULE_SPECS['quota-estimates'].summary}
+  zh-polish        (opt-in)  ${MODULE_SPECS['zh-polish'].summary}
 
 Default target dir: ${DEFAULT_TARGET_DIR}`);
 }
