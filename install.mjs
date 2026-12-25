@@ -41,6 +41,28 @@ export const MODULE_SPECS = {
     summary:
       'Auto-polling quota card & titlebar pill takeover (opt-in; replaces built-in manual card in v6.3.2+)',
   },
+  'codex-fonts': {
+    id: 'codex-fonts',
+    default: false,
+    aliases: ['fonts'],
+    jsFile: null,
+    cssFile: 'codex-fonts.css',
+    markerStart: '/* __AG_PLUGIN_CODEX_FONTS_START__ */',
+    markerEnd: '/* __AG_PLUGIN_CODEX_FONTS_END__ */',
+    summary:
+      'macOS Codex-style sans & mono font stack (SF Pro + PingFang SC + SF Mono) & soft inline code borders (opt-in)',
+  },
+  'quota-estimates': {
+    id: 'quota-estimates',
+    default: false,
+    aliases: ['estimates'],
+    jsFile: 'quota-estimates.js',
+    cssFile: 'quota-estimates.css',
+    markerStart: '/* __AG_PLUGIN_QUOTA_ESTIMATES_START__ */',
+    markerEnd: '/* __AG_PLUGIN_QUOTA_ESTIMATES_END__ */',
+    summary:
+      'Per-account equivalent token budget estimates popover for quota-bar-pro (opt-in; requires local ledger/daemon sync)',
+  },
 };
 
 export const ALL_MODULES = Object.keys(MODULE_SPECS);
@@ -201,9 +223,12 @@ export function getPluginStatus({ targetDir = DEFAULT_TARGET_DIR } = {}) {
   const installedModules = [];
   for (const id of ALL_MODULES) {
     const spec = MODULE_SPECS[id];
-    const modJs = hasPluginBlock(jsText, spec.markerStart, spec.markerEnd);
+    const modJs = spec.jsFile ? hasPluginBlock(jsText, spec.markerStart, spec.markerEnd) : false;
     const modCss = spec.cssFile ? hasPluginBlock(cssText, spec.markerStart, spec.markerEnd) : false;
-    const installed = spec.cssFile ? modJs && modCss : modJs;
+    const installed =
+      Boolean(spec.jsFile || spec.cssFile) &&
+      (spec.jsFile ? modJs : true) &&
+      (spec.cssFile ? modCss : true);
     modulesStatus[id] = {
       jsInstalled: modJs,
       cssInstalled: modCss,
@@ -255,12 +280,14 @@ export function installPlugin({ targetDir = DEFAULT_TARGET_DIR, pluginDir = PLUG
   for (const id of ALL_MODULES) {
     const spec = MODULE_SPECS[id];
     if (selectedSet.has(id)) {
-      const srcJsPath = join(pluginDir, spec.jsFile);
-      if (!existsSync(srcJsPath)) {
-        throw new Error(`Plugin source file missing: ${srcJsPath}`);
+      if (spec.jsFile) {
+        const srcJsPath = join(pluginDir, spec.jsFile);
+        if (!existsSync(srcJsPath)) {
+          throw new Error(`Plugin source file missing: ${srcJsPath}`);
+        }
+        const srcJs = readFileSync(srcJsPath, 'utf8');
+        nextJs = upsertPluginBlock(nextJs, srcJs, spec.markerStart, spec.markerEnd);
       }
-      const srcJs = readFileSync(srcJsPath, 'utf8');
-      nextJs = upsertPluginBlock(nextJs, srcJs, spec.markerStart, spec.markerEnd);
 
       if (spec.cssFile) {
         const srcCssPath = join(pluginDir, spec.cssFile);
@@ -271,7 +298,9 @@ export function installPlugin({ targetDir = DEFAULT_TARGET_DIR, pluginDir = PLUG
         nextCss = upsertPluginBlock(nextCss, srcCss, spec.markerStart, spec.markerEnd);
       }
     } else {
-      nextJs = removePluginBlock(nextJs, spec.markerStart, spec.markerEnd).text;
+      if (spec.jsFile) {
+        nextJs = removePluginBlock(nextJs, spec.markerStart, spec.markerEnd).text;
+      }
       if (spec.cssFile) {
         nextCss = removePluginBlock(nextCss, spec.markerStart, spec.markerEnd).text;
       }
@@ -280,10 +309,10 @@ export function installPlugin({ targetDir = DEFAULT_TARGET_DIR, pluginDir = PLUG
 
   const jsChanged = nextJs !== prevJs;
   const cssChanged = nextCss !== prevCss;
-  if (jsChanged || (!existsSync(dstJsPath) && nextJs.length > 0)) {
+  if (jsChanged || (selected.some((id) => MODULE_SPECS[id].jsFile) && !existsSync(dstJsPath) && nextJs.length > 0)) {
     writeAtomic(dstJsPath, nextJs);
   }
-  if (cssChanged) {
+  if (cssChanged || (selected.some((id) => MODULE_SPECS[id].cssFile) && !existsSync(dstCssPath) && nextCss.length > 0)) {
     writeAtomic(dstCssPath, nextCss);
   }
 
@@ -319,6 +348,7 @@ export function uninstallPlugin({ targetDir = DEFAULT_TARGET_DIR, modules } = {}
     }
     for (const id of targets) {
       const spec = MODULE_SPECS[id];
+      if (!spec.jsFile) continue;
       const res = removePluginBlock(curJs, spec.markerStart, spec.markerEnd);
       curJs = res.text;
       if (res.removed) jsRemoved = true;
@@ -407,8 +437,10 @@ Usage:
   node install.mjs list [--json]
 
 Modules:
-  remote-metrics  (default) ${MODULE_SPECS['remote-metrics'].summary}
-  quota-bar-pro   (opt-in)  ${MODULE_SPECS['quota-bar-pro'].summary}
+  remote-metrics   (default) ${MODULE_SPECS['remote-metrics'].summary}
+  quota-bar-pro    (opt-in)  ${MODULE_SPECS['quota-bar-pro'].summary}
+  codex-fonts      (opt-in)  ${MODULE_SPECS['codex-fonts'].summary}
+  quota-estimates  (opt-in)  ${MODULE_SPECS['quota-estimates'].summary}
 
 Default target dir: ${DEFAULT_TARGET_DIR}`);
 }

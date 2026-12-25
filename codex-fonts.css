@@ -1,0 +1,144 @@
+/* ============================================================================
+ * ghang-antigravity-local-ui — Optional user/custom.css module (codex-fonts)
+ *
+ * macOS Codex 桌面端原生无衬线 + 等宽字体栈（SF Pro + PingFang SC + SF Mono）
+ * 与行内代码边框柔化样式。
+ * 说明：通过 install.mjs --modules codex-fonts 按需安装；零修改 core/ 内核。
+ * ============================================================================ */
+
+/* ============================================================================
+ * 方案 A：Codex 桌面端原生无衬线 + 等宽字体栈 (macOS: SF Pro + 苹方 + SF Mono)
+ * 对照：/Applications/ChatGPT.app (--font-sans-default / --font-mono-default)
+ * ============================================================================ */
+:root,
+html,
+body,
+body[data-agy-theme],
+body[data-agy-theme] :where(.font-sans),
+body[data-agy-font],
+body[data-agy-font="google-sans"],
+body[data-agy-font="inter"],
+body[data-agy-font] :where(.font-sans) {
+  --vscode-font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'PingFang SC', 'Hiragino Sans GB', system-ui, 'Segoe UI', sans-serif !important;
+  --editor-font-family: ui-monospace, 'SF Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, 'PingFang SC', monospace !important;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'PingFang SC', 'Hiragino Sans GB', system-ui, 'Segoe UI', sans-serif !important;
+  --font-mono: ui-monospace, 'SF Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, 'PingFang SC', monospace !important;
+  --default-font-family: var(--font-sans) !important;
+  --default-mono-font-family: var(--font-mono) !important;
+  --font-family: var(--font-sans) !important;
+  --sdk-font-family: var(--font-sans) !important;
+  --sdk-font-family-mono: var(--font-mono) !important;
+  --sdk-comment-font-family: var(--font-sans) !important;
+  /* 取消暖纸预设为细体 Anthropic Sans / 润墨准备的阴影描边，避免苹方发虚并恢复标准字重 */
+  --ag-ink-shadow-xs: none !important;
+  --ag-ink-shadow-sm: none !important;
+  --ag-ink-shadow-md: none !important;
+  --ag-ink-shadow-prose: none !important;
+  --ag-ink-shadow-prose-bold: none !important;
+  --ag-ui-w-row: 400 !important;
+  --ag-ui-w-mid: 500 !important;
+  --ag-ui-w-ctrl: 500 !important;
+  --ag-ui-w-dlg: 500 !important;
+  --ag-ui-w-sel: 500 !important;
+}
+
+/* 1. UI 控件、菜单与全局界面 */
+html,
+body,
+body[data-agy-font],
+button,
+select,
+nav,
+header,
+aside {
+  font-family: var(--font-sans) !important;
+}
+
+/* 中和 v5.5.0+ 为 Google Sans Flex 设定的 340/350 轻字重与 wdth:92 窄轴，保证 SF Pro + 苹方正常渲染 */
+body:not([data-agy-font="inter"]),
+body:not([data-agy-font="inter"]) :where(.font-sans),
+html[data-ag-os="darwin"]:not([data-ag-theme-mode="dark"]) body:not(.dark):not(.theme-dark):not([data-agy-font="inter"]),
+html[data-ag-os="darwin"]:not([data-ag-theme-mode="dark"]) body:not(.dark):not(.theme-dark):not([data-agy-font="inter"]) :where(.font-sans:not([data-markdown-root]):not([data-markdown-root] *)) {
+  --font-weight-light: 300 !important;
+  --font-weight-normal: 400 !important;
+  --font-weight-medium: 500 !important;
+  --font-weight-semibold: 600 !important;
+  --font-weight-bold: 700 !important;
+  --font-weight-black: 900 !important;
+  font-variation-settings: normal !important;
+  font-variant-ligatures: normal;
+}
+
+html[data-ag-page-type="plugin"] body {
+  --font-weight-light: 300 !important;
+  --font-weight-normal: 400 !important;
+  --font-weight-medium: 500 !important;
+  --font-weight-semibold: 600 !important;
+  --font-weight-bold: 700 !important;
+  font-weight: 400;
+  font-variation-settings: normal !important;
+  font-variant-ligatures: normal;
+}
+
+html[data-ag-os="darwin"]:not([data-ag-theme-mode="dark"]) body:not(.dark):not(.theme-dark) :is(b, strong, .font-semibold, .font-bold, .swarm-title, .o2 .o2-h):not([data-markdown-root] *):not([data-testid="user-message-content"] *):not(.agy-user-bubble *):not(.prose *):not(.markdown *):not(article *):not(pre *):not(code *) {
+  font-weight: 600;
+}
+
+/* 2. 对话正文与 Markdown：与 Codex 一致采用系统无衬线，保持中文疏朗可读 */
+[data-markdown-root],
+[data-testid="user-message-content"],
+.agy-user-bubble,
+.select-text,
+.prose,
+.markdown,
+article,
+:is([data-markdown-root], .select-text, .prose, .markdown, article) :is(p, li, blockquote, h1, h2, h3, h4, h5, h6, td, th) {
+  font-family: var(--font-sans) !important;
+  letter-spacing: 0;
+}
+
+/* 3. 代码、终端、diff、文件路径与实时指标胶囊：原生 SF Mono + 苹方 */
+code,
+pre,
+kbd,
+samp,
+.font-mono,
+[class*="language-"],
+.monaco-editor,
+.xterm,
+pre *,
+[class*="group/file-title"],
+[class*="group/file-title"] *,
+[class*="file-title"],
+[class*="file-path"],
+[data-path],
+[data-file-path],
+:is([data-markdown-root], .select-text) :is(code, pre, kbd, samp, .font-mono),
+#ag-live-metrics-pill,
+.ag-live-metrics-pill,
+#ag-live-metrics-pill #ag-live-metrics-text,
+.ag-live-metrics-pill .ag-live-metrics-text,
+#ag-live-metrics-tooltip {
+  font-family: var(--font-mono) !important;
+}
+
+/* 4. 主输入框与 Lexical 占位符：与 Codex 对齐为原生无衬线 */
+div[contenteditable="true"],
+textarea,
+div[contenteditable="true"] :is(p, span, div),
+[data-lexical-editor="true"],
+[data-lexical-editor="true"] :is(p, span, div),
+[data-lexical-editor="true"] ~ p.pointer-events-none,
+#antigravity\.agentSidePanelInputBox .surface-composer-card p.pointer-events-none,
+[data-composer],
+.ProseMirror,
+.ProseMirror :is(p, span) {
+  font-family: var(--font-sans) !important;
+}
+
+/* 5. 柔化 v6.2+ 行内 code 边框与底色（上游 --border: #00000061 叠加 75% 后会形成刺眼黑框） */
+body :is([data-markdown-root], .select-text, .prose, .markdown) :not(pre) > code {
+  background-color: color-mix(in srgb, var(--foreground, #1F1E1D) 5.5%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--foreground, #1F1E1D) 7%, transparent) !important;
+  border-radius: 5px;
+}

@@ -14,7 +14,10 @@
 |---|---|---|---|
 | **基础配额卡片 + 顶栏胶囊（手动点击刷新版）** | 上游主仓 `>= v6.3.2` 内置 | `>= v6.3.7` 默认关闭，可在外观设置按需开启 | 零后台自动轮询、15s 冷却保护，含 `v6.3.2` 视觉细化（静息褪灰 + 悬浮棱镜扫绿） |
 | **`remote-metrics`（Remote SSH 会话指标回退）** | 本仓库（默认模块） | **`install` 默认安装** | 主仓暂未覆盖的场景；仅在 Remote SSH 窗口 `dbFound: false` 时激活，零冲突纯增量叠加 |
-| **`quota-bar-pro`（自动轮询强化版配额卡片）** | 本仓库（可选模块） | **Opt-in 按需安装** | 保留 60s 定时轮询 / 切窗 / 对话结束自动刷新；通过 `window.__ag_teardown_quota_bar_fn({ takeoverProtocol: 'chuanban-quota-v2' })` 显式接管主仓内置卡片（兼容 `v6.3.10+`），默认保留 local-ui 原版清晰样式，并可在外观设置随时切换「使用主仓卡片视觉」与「卡片褪色」（自动轮询风控风险需自担） |
+| **`quota-bar-pro`（自动轮询强化版配额卡片）** | 本仓库（可选模块） | **Opt-in 按需安装** | 保留 60s 定时轮询 / 切窗 / 对话结束自动刷新；通过 `chuanban-quota-v2` 显式接管主仓内置卡片，兼容 `2.43+` 官方中文、`Usage` 页拆分与 `__ag_open_token_analytics_sidecar` |
+| **`codex-fonts`（macOS Codex 字体栈）** | 本仓库（可选 CSS 模块） | **Opt-in 按需安装** | `SF Pro + PingFang SC + SF Mono` 字体栈，并柔化行内代码边框（零 JS、零修改 `core/`） |
+| **`quota-estimates`（分账户等效总额估算）** | 本仓库（进阶可选模块） | **Opt-in 按需安装** | 挂接 `quota-bar-pro` 的 `预计等效 xk/M` 与 `#ag-quota-est-popover` 详卡；**需配合本地配额账本 / `__agSyncQuotaEstimates` 后端或预置校准表使用**（未接后端且无数据时自动静默，不展示「待校准」） |
+| **`web-theme-extension/`（网页版 Chrome 扩展）** | 本仓库子目录 | 独立构建（`dist/` 不进 Git） | 面向 `antigravity.google.com` 与远程控制 iframe 的 MV3 扩展，复用本仓 `codex-fonts` / `quota-bar` / `remote-metrics` 并通过 `--chuanban-dir` 读取上游 MIT 主题资产 |
 
 ---
 
@@ -60,6 +63,30 @@
   - **同时展示 5h 倒计时**：开关（Cookie + `localStorage` 双写，跨重启换端口持久化与多窗口实时同步）
   - **使用主仓卡片视觉**：开关（关闭时保留 local-ui 原版清晰样式；开启后复用主仓静息褪灰与棱镜扫绿外观）
   - **卡片褪色**：联动开关（仅在开启「使用主仓卡片视觉」时显示，关闭后静置恢复全彩高对比）
+
+---
+
+### 3. macOS Codex 原生字体栈（`codex-fonts`，可选安装）
+
+- 纯 CSS 模块（[codex-fonts.css](./codex-fonts.css)），将 UI、正文与输入框切换为 `SF Pro + PingFang SC`，代码、终端与指标胶囊切换为 `SF Mono + PingFang SC`，并柔化行内代码边框。
+- 通过 `node install.mjs install --modules codex-fonts`（或别名 `fonts`）按需安装，无需创建或修改 `custom.js`。
+
+### 4. 分账户等效配额估算（`quota-estimates`，进阶可选安装）
+
+- 通过 `window.__agQuotaBarHooks` 与 `quota-bar-pro` 解耦挂接（[quota-estimates.js](./quota-estimates.js) / [quota-estimates.css](./quota-estimates.css)），在配额详情浮窗中按 `accountKey` 隔离展示 `预计等效 xk/M` 与 `#ag-quota-est-popover` 悬停详卡。
+- **使用前提**：需配合本地配额账本 / 守护进程 `window.__agSyncQuotaEstimates` 后端或预置 `QUOTA_BUDGET_ESTIMATES` 数据；若社区用户仅安装了前端模块而未接入后端且无预置数据时，会自动静默返回，不干扰 `quota-bar-pro` 正常显示。
+
+### 5. 网页版 & 远程控制 Chrome 扩展（`web-theme-extension/`）
+
+- 面向 `https://antigravity.google.com/*` 与远程子框架 `https://antigravity.static.usercontent.goog/*` 的 MV3 扩展，详见 [web-theme-extension/README.md](./web-theme-extension/README.md)。
+- 外部用户独立构建只需准备一份上游 [chuanban-antigravity-theme-patch](https://github.com/Anarcadia/chuanban-antigravity-theme-patch)（MIT）源码：
+
+```bash
+git clone --depth 1 https://github.com/Anarcadia/chuanban-antigravity-theme-patch.git /tmp/chuanban-theme
+node web-theme-extension/build.mjs --chuanban-dir /tmp/chuanban-theme
+```
+
+构建产物输出至 `web-theme-extension/dist/`（已 `.gitignore`，本仓库不包含或再分发上游源码），在 `chrome://extensions` 开启开发者模式后加载即可。
 
 ---
 
@@ -122,6 +149,8 @@ node install.mjs uninstall                           # 完整卸载全部模块�
 
 ---
 
-## 许可
+## 致谢与许可
+
+- 桌面主题补丁底座及网页扩展构建时引用的主题/样式/词典资产来自 [Anarcadia/chuanban-antigravity-theme-patch](https://github.com/Anarcadia/chuanban-antigravity-theme-patch)（MIT License）。本仓库仅分发自有扩展源码与构建脚本，不内置或再分发上游产物。
 
 MIT

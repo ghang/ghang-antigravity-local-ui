@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Antigravity Web Theme</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="popup-shell">
+    <header class="popup-header">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">A</span>
+        <div>
+          <h1 class="brand-title">Antigravity 网页美化</h1>
+          <p class="brand-sub">antigravity.google.com</p>
+        </div>
+      </div>
+      <label class="switch" title="启用或关闭网页美化与汉化">
+        <input id="toggle-enabled" type="checkbox">
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="card" id="controls-card">
+      <div class="field-row">
+        <label for="select-light-preset">白天预设</label>
+        <select id="select-light-preset"></select>
+      </div>
+      <div class="field-row">
+        <label for="select-dark-preset">黑夜预设</label>
+        <select id="select-dark-preset"></select>
+      </div>
+      <div class="divider"></div>
+      <label class="toggle-row" for="toggle-codex-fonts">
+        <span>Codex 原生字体栈（SF Pro + 苹方）</span>
+        <span class="switch switch-sm">
+          <input id="toggle-codex-fonts" type="checkbox">
+          <span class="slider"></span>
+        </span>
+      </label>
+      <label class="toggle-row" for="toggle-wax-seal">
+        <span>输入框蜡封描边</span>
+        <span class="switch switch-sm">
+          <input id="toggle-wax-seal" type="checkbox">
+          <span class="slider"></span>
+        </span>
+      </label>
+      <label class="toggle-row" for="toggle-i18n">
+        <span>界面中文汉化</span>
+        <span class="switch switch-sm">
+          <input id="toggle-i18n" type="checkbox">
+          <span class="slider"></span>
+        </span>
+      </label>
+      <div class="divider"></div>
+      <label class="toggle-row" for="toggle-metrics-pill">
+        <span>对话指标胶囊</span>
+        <span class="switch switch-sm">
+          <input id="toggle-metrics-pill" type="checkbox">
+          <span class="slider"></span>
+        </span>
+      </label>
+      <label class="toggle-row" for="toggle-quota-bar">
+        <span>模型配额进度条</span>
+        <span class="switch switch-sm">
+          <input id="toggle-quota-bar" type="checkbox">
+          <span class="slider"></span>
+        </span>
+      </label>
+      <div class="field-row">
+        <label for="select-quota-style">配额样式</label>
+        <select id="select-quota-style"></select>
+      </div>
+    </section>
+
+    <footer class="status-bar" id="status-bar">
+      <span class="status-dot" id="status-dot"></span>
+      <span id="status-text">正在检测当前标签页…</span>
+    </footer>
+  </main>
+  <script src="core-logic.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

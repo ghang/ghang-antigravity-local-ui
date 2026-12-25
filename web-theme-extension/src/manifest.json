@@ -1,0 +1,68 @@
+{
+  "manifest_version": 3,
+  "name": "Antigravity Web Theme & i18n",
+  "version": "0.3.0",
+  "description": "为 antigravity.google.com 网页版及远程页面提供暖纸主题预设、Codex 字体栈、中文汉化、模型配额条与对话指标胶囊",
+  "permissions": [
+    "storage"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Antigravity Web Theme",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://antigravity.google.com/*",
+        "https://antigravity.static.usercontent.goog/*"
+      ],
+      "js": [
+        "assets.js",
+        "core-logic.js",
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "match_origin_as_fallback": true
+    },
+    {
+      "matches": [
+        "https://antigravity.google.com/*",
+        "https://antigravity.static.usercontent.goog/*"
+      ],
+      "js": [
+        "quota-bar-main.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN",
+      "all_frames": true,
+      "match_about_blank": false,
+      "match_origin_as_fallback": true
+    },
+    {
+      "matches": [
+        "https://antigravity.google.com/*",
+        "https://antigravity.static.usercontent.goog/*"
+      ],
+      "js": [
+        "metrics-main.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN",
+      "all_frames": true,
+      "match_about_blank": false,
+      "match_origin_as_fallback": true
+    }
+  ]
+}

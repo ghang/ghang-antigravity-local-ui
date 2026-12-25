@@ -1,0 +1,139 @@
+/* ============================================================================
+ * 私有扩展样式：账户隔离等效配额估算与自定义悬停详卡 (#ag-quota-est-popover)
+ * ============================================================================ */
+
+#ag-quota-tooltip .ag-qb-detail-reset[data-has-tip="1"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  cursor: help;
+}
+
+#ag-quota-tooltip .ag-qb-tt-ring-cell[data-has-tip="1"] {
+  cursor: help;
+}
+
+#ag-quota-tooltip .ag-qt-sep {
+  opacity: 0.7;
+  white-space: pre;
+}
+
+#ag-quota-tooltip .ag-qt-est {
+  font-variant-numeric: tabular-nums;
+  color: var(--ag-qb-text);
+  opacity: 0.88;
+}
+
+#ag-quota-tooltip .ag-qt-est-ring-line {
+  font-size: 9.5px;
+  line-height: 1.25;
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#ag-quota-tooltip [data-has-tip="1"] .ag-qt-est {
+  border-bottom: 1px dotted currentColor;
+  padding-bottom: 0.5px;
+  transition: color 120ms ease, opacity 120ms ease;
+}
+
+#ag-quota-tooltip [data-has-tip="1"]:hover .ag-qt-est {
+  color: var(--ag-qb-text);
+  opacity: 1;
+}
+
+#ag-quota-tooltip .ag-qt-est[data-pending="1"] {
+  color: var(--ag-qb-muted);
+  opacity: 0.8;
+}
+
+#ag-quota-est-popover {
+  position: fixed;
+  z-index: 2147483647;
+  width: 258px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background-color: var(--ag-qb-tt-bg, var(--card, #F9F7F2));
+  border: 1px solid var(--ag-qb-border, rgba(0, 0, 0, 0.2));
+  box-shadow: var(--ag-qb-tt-shadow, 0 10px 26px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08));
+  color: var(--ag-qb-text, var(--foreground, #1F1E1D));
+  font-family: var(--font-sans) !important;
+  font-size: 11.5px;
+  line-height: 1.45;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(3px);
+  transition: opacity 110ms ease, transform 110ms ease, visibility 110ms;
+}
+
+#ag-quota-est-popover[data-visible="1"] {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #ag-quota-est-popover {
+  background-color: var(--ag-qb-tt-bg, #18181E);
+  border-color: var(--ag-qb-border, rgba(255, 255, 255, 0.14));
+  box-shadow: var(--ag-qb-tt-shadow, 0 14px 30px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.4));
+  color: var(--ag-qb-text, #EAEBF1);
+}
+
+:is(
+  html[data-ag-dark-preset="claude-warm"]:not([data-ag-preset="native"])[data-ag-theme-mode="dark"] body,
+  html[data-ag-dark-preset="claude-warm"]:not([data-ag-preset="native"]) body.dark
+) #ag-quota-est-popover {
+  background-color: var(--ag-qb-tt-bg, #262420);
+  border-color: var(--ag-qb-border, rgba(236, 234, 228, 0.14));
+  box-shadow: var(--ag-qb-tt-shadow, 0 14px 30px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.36));
+  color: var(--ag-qb-text, #ECEAE4);
+}
+
+#ag-quota-est-popover .ag-qep-hdr {
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--ag-qb-text, var(--foreground));
+}
+
+#ag-quota-est-popover .ag-qep-formula {
+  margin-top: 2px;
+  font-family: var(--font-mono) !important;
+  font-size: 10.5px;
+  color: var(--ag-qb-muted, var(--muted-foreground));
+}
+
+#ag-quota-est-popover .ag-qep-note {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ag-qb-muted, var(--muted-foreground));
+}
+
+#ag-quota-est-popover .ag-qep-rows {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ag-qb-border, rgba(0, 0, 0, 0.1));
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+#ag-quota-est-popover .ag-qep-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+#ag-quota-est-popover .ag-qep-k {
+  color: var(--ag-qb-muted, var(--muted-foreground));
+}
+
+#ag-quota-est-popover .ag-qep-v {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+}

@@ -163,7 +163,7 @@ test('partial uninstall removes only requested module; full uninstall removes ev
     writeFileSync(jsPath, userJs, 'utf8');
     writeFileSync(cssPath, userCss, 'utf8');
 
-    installPlugin({ targetDir: dir, modules: ALL_MODULES });
+    installPlugin({ targetDir: dir, modules: ['remote-metrics', 'quota-bar-pro'] });
 
     const partial = uninstallPlugin({ targetDir: dir, modules: ['quota-bar-pro'] });
     assert.equal(partial.jsRemoved, true);
@@ -184,10 +184,73 @@ test('partial uninstall removes only requested module; full uninstall removes ev
   }
 });
 
+test('CSS-only codex-fonts installs without creating custom.js and uninstalls cleanly', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ag-local-ui-fonts-'));
+  try {
+    const jsPath = join(dir, 'custom.js');
+    const cssPath = join(dir, 'custom.css');
+
+    const res1 = installPlugin({ targetDir: dir, modules: ['codex-fonts'] });
+    assert.deepEqual(res1.modules, ['codex-fonts']);
+    assert.equal(res1.jsChanged, false);
+    assert.equal(res1.cssChanged, true);
+    assert.equal(existsSync(jsPath), false, 'should not create empty custom.js for CSS-only module');
+    assert.ok(readFileSync(cssPath, 'utf8').includes(MODULE_SPECS['codex-fonts'].markerStart));
+
+    const st = getPluginStatus({ targetDir: dir });
+    assert.deepEqual(st.installedModules, ['codex-fonts']);
+    assert.equal(st.modules['codex-fonts'].jsInstalled, false);
+    assert.equal(st.modules['codex-fonts'].cssInstalled, true);
+    assert.equal(st.modules['codex-fonts'].installed, true);
+
+    const res2 = installPlugin({ targetDir: dir, modules: ['fonts'] });
+    assert.equal(res2.cssChanged, false);
+
+    const un = uninstallPlugin({ targetDir: dir, modules: ['codex-fonts'] });
+    assert.equal(un.jsRemoved, false);
+    assert.equal(un.cssRemoved, true);
+    assert.equal(readFileSync(cssPath, 'utf8'), '');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('quota-estimates installs both JS and CSS blocks idempotently and uninstalls cleanly', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ag-local-ui-est-'));
+  try {
+    const jsPath = join(dir, 'custom.js');
+    const cssPath = join(dir, 'custom.css');
+
+    const res1 = installPlugin({ targetDir: dir, modules: ['estimates'] });
+    assert.deepEqual(res1.modules, ['quota-estimates']);
+    assert.equal(res1.jsChanged, true);
+    assert.equal(res1.cssChanged, true);
+    assert.ok(readFileSync(jsPath, 'utf8').includes(MODULE_SPECS['quota-estimates'].markerStart));
+    assert.ok(readFileSync(cssPath, 'utf8').includes(MODULE_SPECS['quota-estimates'].markerStart));
+
+    const st = getPluginStatus({ targetDir: dir });
+    assert.deepEqual(st.installedModules, ['quota-estimates']);
+    assert.equal(st.modules['quota-estimates'].installed, true);
+
+    const res2 = installPlugin({ targetDir: dir, modules: ['quota-estimates'] });
+    assert.equal(res2.jsChanged, false);
+    assert.equal(res2.cssChanged, false);
+
+    const un = uninstallPlugin({ targetDir: dir, modules: ['quota-estimates'] });
+    assert.equal(un.jsRemoved, true);
+    assert.equal(un.cssRemoved, true);
+    assert.equal(readFileSync(jsPath, 'utf8'), '');
+    assert.equal(readFileSync(cssPath, 'utf8'), '');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('normalizeModules validates module names and handles aliases/all/errors', () => {
   assert.deepEqual(normalizeModules(undefined), ['remote-metrics']);
-  assert.deepEqual(normalizeModules('all'), ['remote-metrics', 'quota-bar-pro']);
+  assert.deepEqual(normalizeModules('all'), ['remote-metrics', 'quota-bar-pro', 'codex-fonts', 'quota-estimates']);
   assert.deepEqual(normalizeModules('quota-bar,remote-metrics'), ['remote-metrics', 'quota-bar-pro']);
+  assert.deepEqual(normalizeModules('fonts,estimates'), ['codex-fonts', 'quota-estimates']);
   assert.throws(() => normalizeModules('unknown-mod'), /Unknown module/);
   assert.throws(() => normalizeModules(''), /No modules specified/);
   assert.throws(() => normalizeModules([]), /No modules specified/);
