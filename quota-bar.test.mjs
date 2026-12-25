@@ -948,6 +948,7 @@ test('prefs dual-write persistence: cookie helpers and cross-port restart recove
       attrs: new Map(),
       children: [],
       className: '',
+      classList: { contains: () => false },
       textContent: '',
       setAttribute(k, v) {
         this.attrs.set(k, String(v));
@@ -1324,6 +1325,7 @@ test('upstream v6.3.9 key isolation, storage event ignoring, one-time legacy mig
       attrs: new Map(),
       children: [],
       className: '',
+      classList: { contains: () => false },
       textContent: '',
       setAttribute(k, v) {
         this.attrs.set(k, String(v));
@@ -2148,6 +2150,207 @@ test('cardFade logic, 6-field cookie, v6.3.10 legacy migration, conditional sett
   sandbox.window.__ag_set_quota_prefs_fn({ upstreamSkin: false }, true);
   assert.equal(qbCard.querySelector('[data-ag-quota-fade-row="1"]'), null, 'cardFade row must hide when upstreamSkin=false');
   assert.equal(wrap.getAttribute('data-card-fade'), '0');
+
+  for (const fn of cleanups) fn();
+});
+
+test('official Chinese 2.43+ compatibility: native chrome.i18n/html lang, Usage nav priority, and sidecar token stats hook', async () => {
+  const src = readFileSync(JS_PATH, 'utf8');
+  const makeEl = (tag = 'div') => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      id: '',
+      className: '',
+      classList: { contains: () => false },
+      textContent: '',
+      style: {},
+      title: '',
+      children: [],
+      parentElement: null,
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { c.parentElement = el; el.children.push(c); return c; },
+      insertBefore(c, ref) {
+        c.parentElement = el;
+        const idx = ref ? el.children.indexOf(ref) : -1;
+        if (idx >= 0) el.children.splice(idx, 0, c);
+        else el.children.push(c);
+        return c;
+      },
+      replaceChildren() { el.children = []; },
+      addEventListener(t, fn) {
+        if (!listeners.has(t)) listeners.set(t, []);
+        listeners.get(t).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(t) {
+        const ev = { type: t, target: el, preventDefault() {}, stopPropagation() {} };
+        for (const fn of listeners.get(t) || []) fn(ev);
+      },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const parts = String(sel).split(',').map((s) => s.trim()).filter(Boolean);
+        const matchOne = (node, p) => {
+          const m = p.match(/^\[([^=\]]+)="([^"]*)"\]$/);
+          if (m) return node.getAttribute(m[1]) === m[2];
+          if (p === '[data-testid^="settings-nav-item-"]') {
+            return String(node.getAttribute('data-testid') || '').startsWith('settings-nav-item-');
+          }
+          if (p === 'button') return node.tagName === 'BUTTON';
+          return false;
+        };
+        const walk = (node) => {
+          for (const c of node.children || []) {
+            if (parts.some((p) => matchOne(c, p))) out.push(c);
+            walk(c);
+          }
+        };
+        walk(el);
+        return out;
+      },
+      closest() { return null; },
+      getBoundingClientRect: () => ({ width: 240, height: 300, left: 0, top: 0, right: 240, bottom: 300 }),
+      remove() {
+        if (el.parentElement) {
+          const idx = el.parentElement.children.indexOf(el);
+          if (idx >= 0) el.parentElement.children.splice(idx, 1);
+          el.parentElement = null;
+        }
+      },
+      get firstElementChild() { return el.children[0] || null; },
+      get nextElementSibling() {
+        if (!el.parentElement) return null;
+        const idx = el.parentElement.children.indexOf(el);
+        return idx >= 0 ? el.parentElement.children[idx + 1] || null : null;
+      },
+    };
+    return el;
+  };
+
+  const docEl = makeEl('html');
+  docEl.setAttribute('lang', 'zh-CN');
+  docEl.setAttribute('data-ag-lang', 'en');
+  const bodyEl = makeEl('body');
+
+  const sidebar = makeEl('div');
+  const settingsBtn = makeEl('button');
+  settingsBtn.setAttribute('data-testid', 'settings-button');
+  sidebar.appendChild(settingsBtn);
+  bodyEl.appendChild(sidebar);
+
+  const modal = makeEl('div');
+  modal.className = 'settings-modal-container';
+  let clickedNav = '';
+  const modelsNav = makeEl('div');
+  modelsNav.setAttribute('data-testid', 'settings-nav-item-Models');
+  modelsNav.textContent = '模型';
+  modelsNav.click = () => { clickedNav = 'Models'; };
+  const usageNav = makeEl('div');
+  usageNav.setAttribute('data-testid', 'settings-nav-item-Usage');
+  usageNav.textContent = '用量';
+  usageNav.click = () => { clickedNav = 'Usage'; };
+  modal.appendChild(modelsNav);
+  modal.appendChild(usageNav);
+  bodyEl.appendChild(modal);
+
+  const findById = (node, id) => {
+    if (!node) return null;
+    if (node.id === id) return node;
+    for (const c of node.children || []) {
+      const hit = findById(c, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  let sidecarCalls = 0;
+  const doc = {
+    hidden: false,
+    visibilityState: 'visible',
+    documentElement: docEl,
+    body: bodyEl,
+    getElementById: (id) => findById(bodyEl, id),
+    querySelector: (sel) => (sel === '.settings-modal-container' ? modal : bodyEl.querySelector(sel)),
+    querySelectorAll: (sel) => (sel === '.settings-modal-container' ? [modal] : bodyEl.querySelectorAll(sel)),
+    createElement: (tag) => makeEl(tag),
+    createElementNS: (_ns, tag) => makeEl(tag),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    WeakSet,
+    Map,
+    Set,
+    Element: class Element {},
+    performance: { now: () => Date.now() },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    document: doc,
+    window: null,
+  };
+  sandbox.window = {
+    location: { protocol: 'https:', origin: 'https://127.0.0.1:55050' },
+    innerWidth: 1280,
+    innerHeight: 800,
+    chrome: { i18n: { getUILanguage: () => 'zh-CN' } },
+    __APP_CONFIG__: { appVersion: '2.43.1' },
+    __ag_open_token_analytics_sidecar: () => { sidecarCalls += 1; },
+    localStorage: { getItem: () => null, setItem() {} },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  sandbox.window.top = sandbox.window;
+
+  const cleanups = [];
+  const ctx = {
+    config: { enabled: true, installedLocale: 'none' },
+    modules: { i18n: false, quotaBar: true, tokenAnalytics: true },
+    onCleanup: (fn) => cleanups.push(fn),
+  };
+  vm.runInNewContext(`(function(ctx, boot) {\n${src}\n})`, sandbox)(ctx, ctx);
+
+  // Native zh-CN overrides ctx.modules.i18n === false & data-ag-lang="en"
+  const sbBtn = findById(bodyEl, 'ag-sidebar-quota-btn');
+  assert.ok(sbBtn, 'sidebar quota button mounted');
+  assert.match(sbBtn.getAttribute('aria-label') || '', /全局配额/);
+
+  // Open tooltip via click -> shows Usage label & sidecar token stats button
+  sbBtn.dispatch('click');
+  const tt = findById(bodyEl, 'ag-quota-tooltip');
+  assert.ok(tt, 'tooltip should open');
+  const buttons = tt.querySelectorAll('button');
+  const usageBtn = buttons.find((b) => b.textContent === '用量与配额');
+  const tokenBtn = buttons.find((b) => b.getAttribute('data-ag-qb-token-btn') === '1');
+  assert.ok(usageBtn, 'split Usage host button label should be 用量与配额');
+  assert.ok(tokenBtn, 'Token Stats button should appear via __ag_open_token_analytics_sidecar');
+
+  tokenBtn.dispatch('click');
+  assert.equal(sidecarCalls, 1, 'clicking Token Stats should invoke __ag_open_token_analytics_sidecar');
+
+  // Re-open tooltip and click 用量与配额 -> should prefer settings-nav-item-Usage over Models
+  sbBtn.dispatch('click');
+  const tt2 = findById(bodyEl, 'ag-quota-tooltip');
+  const usageBtn2 = tt2.querySelectorAll('button').find((b) => b.textContent === '用量与配额');
+  usageBtn2.dispatch('click');
+  assert.equal(clickedNav, 'Usage');
 
   for (const fn of cleanups) fn();
 });

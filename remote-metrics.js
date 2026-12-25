@@ -572,7 +572,27 @@
   const remoteCids = new Set();
   const remoteStateByCid = new Map();
 
+  function isHostNativeChineseLocale() {
+    try {
+      const uiLang = window.chrome?.i18n?.getUILanguage?.();
+      if (typeof uiLang === 'string') {
+        const low = uiLang.trim().toLowerCase();
+        if (low === 'zh' || low.startsWith('zh-')) return true;
+        if (low) return false;
+      }
+    } catch (e) {}
+    try {
+      const docLang = document.documentElement?.getAttribute?.('lang') || document.documentElement?.lang || '';
+      if (typeof docLang === 'string') {
+        const low = docLang.trim().toLowerCase();
+        if (low === 'zh' || low.startsWith('zh-')) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function resolveIsEnMetrics() {
+    if (isHostNativeChineseLocale()) return false;
     return Boolean(
       window.__ag_runtime_ui_lang === 'en' ||
         ctx?.modules?.i18n === false ||

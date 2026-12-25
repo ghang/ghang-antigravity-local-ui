@@ -507,3 +507,78 @@ test('ctx.allowSubframe allows booting in iframe, tokenBreakdown parses convCtx,
   assert.equal(winSubframe.__ag_render_metrics.__agRemoteMetricsWrapper, true);
   cleanups.forEach((fn) => fn());
 });
+
+test('resolveIsEnMetrics keeps Chinese when host html lang is zh-CN even with modules.i18n false', async () => {
+  const src = readFileSync(JS_PATH, 'utf8');
+  const cidRemote = '22222222-2222-4222-8222-222222222222';
+  const delivered = [];
+  const lsClient = {
+    async getCascadeTrajectoryGeneratorMetadata() {
+      return {
+        generatorMetadata: [
+          {
+            metadata: {
+              case: 'chatModel',
+              value: {
+                responseModel: 'gemini-4-neon',
+                usage: {
+                  inputTokens: 1000n,
+                  outputTokens: 500n,
+                  thinkingOutputTokens: 200n,
+                  responseOutputTokens: 300n,
+                  cacheReadTokens: 4000n,
+                  apiProvider: 24,
+                },
+                chatStartMetadata: { contextWindowMetadata: { maxContextTokens: 256000 } },
+                timeToFirstToken: { seconds: 1n, nanos: 0 },
+                streamingDuration: { seconds: 5n, nanos: 0 },
+              },
+            },
+          },
+        ],
+      };
+    },
+    async getCascadeTrajectorySteps({ startIndex }) {
+      if (startIndex > 0) return { steps: [] };
+      return { steps: [{ type: 14, step: { case: 'userInput' } }, { type: 15, step: { case: 'plannerResponse' } }] };
+    },
+  };
+  const rootEl = {
+    __reactContainer$test: {
+      current: { memoizedProps: { value: { authService: { _lsClient: lsClient } } }, child: null, sibling: null },
+    },
+  };
+  const doc = {
+    hidden: false,
+    documentElement: { lang: 'zh-CN', getAttribute: (k) => (k === 'lang' ? 'zh-CN' : null) },
+    getElementById: (id) => (id === 'root' ? rootEl : null),
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const win = {
+    location: { protocol: 'https:' },
+    __ag_render_metrics: (p) => delivered.push(p),
+    __ag_watched_cascade_ids: [cidRemote],
+  };
+  win.top = win;
+  const cleanups = [];
+  const compiled = vm.runInNewContext(`(function(ctx, boot) {\n${src}\n})`, {
+    console, Date, Math, JSON, Number, String, Boolean, Array, Object, WeakSet, Map, Set,
+    performance: { now: () => Date.now() },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    document: doc, window: win,
+  });
+  compiled({
+    config: { enabled: true, metricsMode: 'compact', installedLocale: 'none' },
+    modules: { metrics: true, i18n: false },
+    onCleanup: (fn) => cleanups.push(fn),
+  });
+  win.__ag_render_metrics({ cascadeId: cidRemote, hasData: false, dbFound: false });
+  await new Promise((r) => setTimeout(r, 20));
+  const last = delivered[delivered.length - 1];
+  assert.ok(last?.hasData, 'expected fallback metrics payload');
+  assert.equal(last.stats.isEn, false, 'expected Chinese stats when html lang is zh-CN');
+  assert.ok(last.tooltipHtml.includes('当前轮次'));
+  cleanups.forEach((fn) => fn());
+});
